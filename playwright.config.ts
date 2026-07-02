@@ -18,6 +18,7 @@ const desktopChrome = { ...devices['Desktop Chrome'] };
 export default defineConfig({
   testDir: './tests',
   globalTeardown: require.resolve('./utils/global-teardown'),
+  maxFailures: 1,
   /* Serial flow: login → services → recharge → … → my-profile */
   fullyParallel: false,
   /* Fail the build on CI if you accidentally left test.only in the source code. */
@@ -58,7 +59,13 @@ export default defineConfig({
     },
     {
       name: 'recharge-wallet',
-      testMatch: /recharge-wallet\.spec\.ts/,
+      testMatch: /recharge-wallet\.spec\.ts$/,
+      use: { ...desktopChrome, storageState: authFile },
+      dependencies: ['login'],
+    },
+    {
+      name: 'recharge-wallet-ssl',
+      testMatch: /recharge-wallet-ssl\.spec\.ts$/,
       use: { ...desktopChrome, storageState: authFile },
       dependencies: ['login'],
     },

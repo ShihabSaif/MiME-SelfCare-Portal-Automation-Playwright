@@ -1,5 +1,4 @@
 import type { Page } from '@playwright/test';
-import { waitForPageSettled } from './page-settle';
 
 /**
  * Takes a screenshot silently via CDP (Page.captureScreenshot) without any
@@ -48,7 +47,7 @@ export async function anyToastVisible(page: Page): Promise<boolean> {
   return false;
 }
 
-export async function waitForToastsGone(page: Page, timeoutMs = 6_000): Promise<void> {
+export async function waitForToastsGone(page: Page, timeoutMs = 3_000): Promise<void> {
   if (!(await anyToastVisible(page))) return;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -62,13 +61,22 @@ export async function pollForOutcomeToast(page: Page, maxMs = 8_000): Promise<To
   const deadline = Date.now() + maxMs;
   while (Date.now() < deadline) {
     if (await anyToastVisible(page)) {
-      // Screenshot first while toaster is on screen, then read/classify.
       const cap = await captureAndReadToast(page, 100);
       if (cap.status === 'failed' || cap.status === 'success') return cap;
     }
     await page.waitForTimeout(80);
   }
   return null;
+}
+
+/** Fast toast capture for failure steps — short poll, no long page settle. */
+export async function captureToastOrQuickScreenshot(
+  page: Page,
+  toastWaitMs = 1200,
+): Promise<ToastCapture> {
+  const polled = await pollForOutcomeToast(page, toastWaitMs);
+  if (polled) return polled;
+  return captureAndReadToast(page, 300);
 }
 
 /**
@@ -106,8 +114,7 @@ export async function captureAndReadToast(
       await page.waitForSelector(TOAST_SELECTOR, { state: 'visible', timeout: toastWaitMs });
     }
   } catch {
-    // No toast appeared within the window
-    await waitForPageSettled(page);
+    await page.waitForTimeout(200);
     return { status: 'none', message: '', screenshot: await silentScreenshot(page) };
   }
 
@@ -126,12 +133,12 @@ export async function captureAndReadToast(
       /Vue-Toastification__toast--success|toast-success|bg-success/i.test(cls) ||
       (/\b(success|successful|ticket created)\b/i.test(message) && !isError);
 
-    if (isError) return finalizeToastCapture(page, { status: 'failed', message, screenshot });
-    if (isSuccess) return finalizeToastCapture(page, { status: 'success', message, screenshot });
+    if (isError) return { status: 'failed', message, screenshot };
+    if (isSuccess) return { status: 'success', message, screenshot };
 
     const byText = classifyByText(message);
-    if (byText === 'failed') return finalizeToastCapture(page, { status: 'failed', message, screenshot });
-    if (byText === 'success') return finalizeToastCapture(page, { status: 'success', message, screenshot });
+    if (byText === 'failed') return { status: 'failed', message, screenshot };
+    if (byText === 'success') return { status: 'success', message, screenshot };
   }
 
   // ── Bootstrap-Vue toasts ─────────────────────────────────────────────────
@@ -149,25 +156,25 @@ export async function captureAndReadToast(
     const isError   = /error/i.test(headerText) || /b-toast-danger|toast-danger|bg-danger/i.test(`${outerCls} ${toastCls}`);
     const isSuccess = /success/i.test(headerText) || /b-toast-success|toast-success|bg-success/i.test(`${outerCls} ${toastCls}`);
 
-    if (isError) return finalizeToastCapture(page, { status: 'failed', message, screenshot });
-    if (isSuccess) return finalizeToastCapture(page, { status: 'success', message, screenshot });
+    if (isError) return { status: 'failed', message, screenshot };
+    if (isSuccess) return { status: 'success', message, screenshot };
 
     const byText = classifyByText(message);
-    if (byText === 'failed') return finalizeToastCapture(page, { status: 'failed', message, screenshot });
-    if (byText === 'success') return finalizeToastCapture(page, { status: 'success', message, screenshot });
+    if (byText === 'failed') return { status: 'failed', message, screenshot };
+    if (byText === 'success') return { status: 'success', message, screenshot };
   }
 
   // ── Bootstrap alert classes ──────────────────────────────────────────────
   const danger = page.locator('.alert-danger').filter({ visible: true }).first();
   if (await danger.isVisible().catch(() => false)) {
     const message = (await danger.innerText().catch(() => '')).trim();
-    if (message) return finalizeToastCapture(page, { status: 'failed', message, screenshot });
+    if (message) return { status: 'failed', message, screenshot };
   }
 
   const success = page.locator('.alert-success').filter({ visible: true }).first();
   if (await success.isVisible().catch(() => false)) {
     const message = (await success.innerText().catch(() => '')).trim();
-    if (message) return finalizeToastCapture(page, { status: 'success', message, screenshot });
+    if (message) return { status: 'success', message, screenshot };
   }
 
   // ── Generic role="alert" ─────────────────────────────────────────────────
@@ -177,18 +184,11 @@ export async function captureAndReadToast(
     const message = (await alerts.nth(i).innerText().catch(() => '')).trim();
     if (!message) continue;
     const byText = classifyByText(message);
-    if (byText === 'failed') return finalizeToastCapture(page, { status: 'failed', message, screenshot });
-    if (byText === 'success') return finalizeToastCapture(page, { status: 'success', message, screenshot });
+    if (byText === 'failed') return { status: 'failed', message, screenshot };
+    if (byText === 'success') return { status: 'success', message, screenshot };
   }
 
   return { status: 'none', message: '', screenshot };
-}
-
-async function finalizeToastCapture(page: Page, result: ToastCapture): Promise<ToastCapture> {
-  if (result.status === 'success' || result.status === 'failed') {
-    await waitForToastsGone(page);
-  }
-  return result;
 }
 
 function isVueToastError(message: string, cls: string): boolean {

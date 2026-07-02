@@ -16,6 +16,7 @@ const desktopChrome = { ...devices['Desktop Chrome'] };
  */
 export default defineConfig({
   testDir: './tests',
+  globalTeardown: require.resolve('./utils/global-teardown'),
   fullyParallel: false,
   workers: 1,
   reporter: [['html', { open: 'never' }]],
@@ -38,6 +39,11 @@ export default defineConfig({
     {
       name: 'wallet-transfer-only',
       testMatch: /wallet-transfer\.spec\.ts/,
+      use: { ...desktopChrome, storageState: authFile },
+    },
+    {
+      name: 'recharge-wallet-ssl-only',
+      testMatch: /recharge-wallet-ssl\.spec\.ts/,
       use: { ...desktopChrome, storageState: authFile },
     },
   ],

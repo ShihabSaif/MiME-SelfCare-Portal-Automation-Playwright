@@ -22,6 +22,19 @@ export const DEFAULT_FLOW_REPORT_BASE = path.join(process.cwd(), 'flow-reports')
 
 const CURRENT_RUN_POINTER = '.current-run';
 
+const ORDERED_REPORT_SECTIONS = [
+  'Login',
+  'Service',
+  'Recharge',
+  'Recharge SSL',
+  'Wallet Transfer',
+  'Payment History',
+  'Inventory',
+  'Complains',
+  'My Profile',
+  'My Profile V2',
+] as const;
+
 /** e.g. 2026-05-18_06-34-22-712-PM */
 export function formatTimestampForFilename(date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -115,7 +128,7 @@ export class HtmlStepReport {
       steps: [],
       overall: 'incomplete',
     };
-    fs.writeFileSync(this.stateFilePath, JSON.stringify(initial, null, 2), 'utf8');
+    this.writeState(initial);
   }
 
   async addStep(page: Page, title: string, status: StepStatus = 'success'): Promise<void> {
@@ -139,9 +152,7 @@ export class HtmlStepReport {
     }
 
     if (feedback.status === 'success' || feedback.status === 'failed') {
-      if (await anyToastVisible(page)) {
-        await waitForToastsGone(page, 4_000);
-      }
+      await waitForToastsGone(page, 3_000);
     }
   }
 
@@ -184,19 +195,11 @@ export class HtmlStepReport {
     const state = this.readState();
     state.sections[this.sectionName] = this.toastFailureRecorded ? 'failed' : overall;
     state.overall = this.computeOverall(state.sections);
-    this.writeState(state);
+    this.writeState(state, { log: true });
+  }
 
-    const orderedSections = [
-      'Login',
-      'Service',
-      'Recharge',
-      'Wallet Transfer',
-      'Payment History',
-      'Inventory',
-      'Complains',
-      'My Profile',
-      'My Profile V2',
-    ];
+  private writeHtmlReport(state: ReportState): void {
+    const orderedSections = ORDERED_REPORT_SECTIONS;
 
     const sectionRows = orderedSections
       .map((sectionName) => {
@@ -233,7 +236,7 @@ export class HtmlStepReport {
       .join('\n');
 
     const orphanRows = state.steps
-      .filter((s) => !orderedSections.includes(s.section))
+      .filter((s) => !(ORDERED_REPORT_SECTIONS as readonly string[]).includes(s.section))
       .map(
         (s, i) => `
     <section class="step">
@@ -300,7 +303,6 @@ export class HtmlStepReport {
 
     const htmlPath = path.join(this.reportDir, this.htmlFileName);
     fs.writeFileSync(htmlPath, html, 'utf8');
-    console.log(`\nCustom HTML report written: ${htmlPath}`);
   }
 
   private bindRunDirectory(runDir: string): void {
@@ -319,7 +321,7 @@ export class HtmlStepReport {
       steps: [],
       overall: 'incomplete',
     };
-    fs.writeFileSync(this.stateFilePath, JSON.stringify(initial, null, 2), 'utf8');
+    this.writeState(initial);
   }
 
   private readState(): ReportState {
@@ -328,8 +330,13 @@ export class HtmlStepReport {
     return JSON.parse(raw) as ReportState;
   }
 
-  private writeState(state: ReportState): void {
+  private writeState(state: ReportState, options?: { log?: boolean }): void {
+    fs.mkdirSync(this.reportDir, { recursive: true });
     fs.writeFileSync(this.stateFilePath, JSON.stringify(state, null, 2), 'utf8');
+    this.writeHtmlReport(state);
+    if (options?.log) {
+      console.log(`\nCustom HTML report written: ${path.join(this.reportDir, this.htmlFileName)}`);
+    }
   }
 
   private computeOverall(sections: Record<string, 'passed' | 'failed' | 'incomplete'>): 'passed' | 'failed' | 'incomplete' {

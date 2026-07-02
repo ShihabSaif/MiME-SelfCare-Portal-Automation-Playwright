@@ -1,12 +1,12 @@
 import { type Locator, type Page } from '@playwright/test';
 import { screenshotAfterSettle, waitForPageSettled } from '../utils/page-settle';
-import { captureAndReadToast, silentScreenshot, type ToastCapture } from '../utils/screenshot';
+import { captureAndReadToast, pollForOutcomeToast, silentScreenshot, type ToastCapture } from '../utils/screenshot';
 
 export type PaymentStatus = 'success' | 'failed' | 'unknown';
 
 export class RechargeWalletPage {
   constructor(private readonly page: Page) {}
-  private readonly visualDelayMs = 900;
+  private readonly visualDelayMs = 350;
 
   private async firstVisible(locators: Locator[]): Promise<Locator> {
     for (const locator of locators) {
@@ -31,7 +31,7 @@ export class RechargeWalletPage {
       if (await first.isVisible().catch(() => false)) {
         return first;
       }
-      await first.waitFor({ state: 'visible', timeout: 15000 }).catch(() => undefined);
+      await first.waitFor({ state: 'visible', timeout: 5000 }).catch(() => undefined);
       if (await first.isVisible().catch(() => false)) {
         return first;
       }
@@ -157,7 +157,7 @@ export class RechargeWalletPage {
     const rechargeLink = await this.rechargeWalletLink();
     await rechargeLink.click();
     await waitForPageSettled(this.page);
-    return captureAndReadToast(this.page);
+    return (await pollForOutcomeToast(this.page, 2000)) ?? (await captureAndReadToast(this.page, 400));
   }
 
   /**
@@ -175,9 +175,8 @@ export class RechargeWalletPage {
     const popupPromise = this.page.context().waitForEvent('page', { timeout: 10000 }).catch(() => null);
     await payWithBkash.click();
 
-    // Wait 1.5 s then capture — gives error toasters time to appear on the portal
-    await this.page.waitForTimeout(1500);
-    const toast = await captureAndReadToast(this.page);
+    const toast =
+      (await pollForOutcomeToast(this.page, 2000)) ?? (await captureAndReadToast(this.page, 400));
 
     const popupPage = await popupPromise;
     const gatewayPage = popupPage ?? this.page;
@@ -194,7 +193,7 @@ export class RechargeWalletPage {
 
     const submitButton = await this.bkashSubmitButton(gatewayPage);
     await submitButton.click();
-    return captureAndReadToast(gatewayPage);
+    return (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
   }
 
   async enterVerificationCodeAndConfirm(gatewayPage: Page, verificationCode: string): Promise<ToastCapture> {
@@ -206,7 +205,7 @@ export class RechargeWalletPage {
 
     const confirmButton = await this.bkashSubmitButton(gatewayPage);
     await confirmButton.click();
-    return captureAndReadToast(gatewayPage);
+    return (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
   }
 
   async enterPinAndConfirm(gatewayPage: Page, pin: string): Promise<ToastCapture> {
@@ -218,7 +217,7 @@ export class RechargeWalletPage {
 
     const confirmButton = await this.bkashSubmitButton(gatewayPage);
     await confirmButton.click();
-    return captureAndReadToast(gatewayPage);
+    return (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
   }
 
   async captureGatewayPage(gatewayPage: Page): Promise<ToastCapture> {
@@ -249,7 +248,7 @@ export class RechargeWalletPage {
     page: Page;
   }> {
     const candidates = [gatewayPage, this.page];
-    const deadline = Date.now() + 60000;
+    const deadline = Date.now() + 10_000;
 
     while (Date.now() < deadline) {
       for (const candidate of candidates) {
@@ -266,7 +265,7 @@ export class RechargeWalletPage {
         }
       }
 
-      await this.page.waitForTimeout(1000);
+      await this.page.waitForTimeout(400);
     }
 
     return { status: 'unknown', page: gatewayPage };

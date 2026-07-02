@@ -1,9 +1,14 @@
 import fs from 'node:fs';
-import { test } from '@playwright/test';
+import { test, type Page } from '@playwright/test';
 import { RechargeWalletPage } from '../pages/recharge-wallet.page';
 import { logFlowFailure } from '../utils/flow-test';
 import { HtmlStepReport } from '../utils/html-step-report';
-import { captureAndReadToast, silentScreenshot } from '../utils/screenshot';
+import {
+  captureAndReadToast,
+  captureToastOrQuickScreenshot,
+  silentScreenshot,
+  type ToastCapture,
+} from '../utils/screenshot';
 
 test('click recharge wallet using stored login token', async ({ page }, testInfo) => {
   test.setTimeout(120000);
@@ -21,113 +26,143 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
   const report = new HtmlStepReport('Recharge');
   const rechargeWalletPage = new RechargeWalletPage(page);
   let overall: 'passed' | 'failed' | 'incomplete' = 'incomplete';
-  let rechargePassed = false;
+
+  async function recordToastStep(
+    targetPage: Page,
+    title: string,
+    toast: ToastCapture,
+    defaultForNone: 'success' | 'neutral' = 'neutral',
+  ): Promise<void> {
+    await report.recordToastFeedback(targetPage, title, toast, {
+      defaultForNone,
+      includeMessageInTitle: true,
+    });
+  }
+
+  async function stopOnToastFailure(message: string): Promise<never> {
+    overall = 'failed';
+    throw new Error(message || 'Recharge failed');
+  }
 
   try {
     await page.goto(process.env.MYPORTAL_URL || 'https://mctest-myportal.mimebd.com/', {
       waitUntil: 'domcontentloaded',
     });
-    // await report.addStepWithBuffer(await silentScreenshot(page) ?? null, page, 'Landing page');
-    await page.waitForLoadState('networkidle').catch(() => undefined);
-    // await report.addStepWithBuffer(await silentScreenshot(page) ?? null, page, 'After login');
+    await page.waitForLoadState('domcontentloaded').catch(() => undefined);
 
-    // ── Recharge flow — failures are captured and recorded but do NOT stop
-    // ── the test; Check Balance always runs afterwards.
-    try {
-      const rechargeToast = await rechargeWalletPage.openWalletsAndClickRechargeWallet();
-      await report.addStepWithBuffer(rechargeToast.screenshot ?? null, page, 'Recharge wallet page', toastBadge(rechargeToast.status, 'success'));
-      if (rechargeToast.status === 'failed') throw new Error(`Recharge wallet page error: ${rechargeToast.message}`);
-
-      const { gatewayPage, toast: amountToast } = await rechargeWalletPage.enterAmountAndPayWithBkash('12');
-      await report.addStepWithBuffer(amountToast.screenshot ?? null, gatewayPage, `Amount given and bKash selected — ${amountToast.message || amountToast.status}`, toastBadge(amountToast.status, 'success'));
-      if (amountToast.status === 'failed') throw new Error(`Pay with bKash error: ${amountToast.message}`);
-
-      const bkashNumberToast = await rechargeWalletPage.enterBkashNumberAndSubmit(gatewayPage, bkashNumber);
-      await report.addStepWithBuffer(bkashNumberToast.screenshot ?? null, gatewayPage, `bKash number given — ${bkashNumberToast.message || bkashNumberToast.status}`, toastBadge(bkashNumberToast.status, 'success'));
-      if (bkashNumberToast.status === 'failed') throw new Error(`bKash number submit error: ${bkashNumberToast.message}`);
-
-      await gatewayPage.waitForLoadState('domcontentloaded').catch(() => undefined);
-      await gatewayPage.waitForTimeout(500);
-      const confirmToast = await captureAndReadToast(gatewayPage);
-      await report.addStepWithBuffer(confirmToast.screenshot ?? null, gatewayPage, 'Confirmation given', toastBadge(confirmToast.status, 'success'));
-      if (confirmToast.status === 'failed') throw new Error(`Confirmation error: ${confirmToast.message}`);
-
-      const otpToast = await rechargeWalletPage.enterVerificationCodeAndConfirm(gatewayPage, bkashVerificationCode);
-      await report.addStepWithBuffer(otpToast.screenshot ?? null, gatewayPage, `OTP given — ${otpToast.message || otpToast.status}`, toastBadge(otpToast.status, 'success'));
-      if (otpToast.status === 'failed') throw new Error(`OTP error: ${otpToast.message}`);
-
-      const pinToast = await rechargeWalletPage.enterPinAndConfirm(gatewayPage, bkashPin);
-      await report.addStepWithBuffer(pinToast.screenshot ?? null, gatewayPage, `PIN given — ${pinToast.message || pinToast.status}`, toastBadge(pinToast.status, 'success'));
-      if (pinToast.status === 'failed') throw new Error(`PIN error: ${pinToast.message}`);
-
-      const paymentDecision = await rechargeWalletPage.waitForDashboardAndGetPaymentStatus(gatewayPage);
-      const finalStatusLabel =
-        paymentDecision.status === 'success' ? 'Final: payment successful' :
-        paymentDecision.status === 'failed'  ? 'Final: payment failed'     :
-                                               'Final: unknown payment status';
-      const finalBadge = paymentDecision.status === 'success' ? 'success' : paymentDecision.status === 'failed' ? 'failed' : 'neutral';
-      const finalToast = await captureAndReadToast(paymentDecision.page);
-      await report.addStepWithBuffer(finalToast.screenshot ?? null, paymentDecision.page, finalStatusLabel, finalBadge);
-
-      if (paymentDecision.status === 'failed') {
-        const failedScreenshotPath = `test-results/payment-status-failed-${Date.now()}.png`;
-        const buf = finalToast.screenshot ?? await silentScreenshot(paymentDecision.page);
-        if (buf) fs.writeFileSync(failedScreenshotPath, buf);
-        await testInfo.attach('payment-status-failed', { path: failedScreenshotPath, contentType: 'image/png' });
-        throw new Error('Payment status is failed/invalid after returning to dashboard.');
-      }
-
-      if (paymentDecision.status === 'unknown') {
-        throw new Error('Could not determine payment status after returning to dashboard.');
-      }
-
-      rechargePassed = true;
-
-    } catch {
-      // Recharge failed — mark as failed and bring main portal to front,
-      // then continue to Check Balance without adding an extra step.
-      overall = 'failed';
-      await page.bringToFront().catch(() => undefined);
-      await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+    const rechargeToast = await rechargeWalletPage.openWalletsAndClickRechargeWallet();
+    await recordToastStep(page, 'Recharge wallet page', rechargeToast, 'success');
+    if (rechargeToast.status === 'failed') {
+      await stopOnToastFailure(rechargeToast.message);
     }
 
-    // ── Check Balance always runs regardless of recharge outcome ─────────────
-    const checkBalanceToast = await rechargeWalletPage.clickCheckBalance();
-    await report.addStepWithBuffer(
-      checkBalanceToast.screenshot ?? null,
-      page,
-      'Check Balance',
-      toastBadge(checkBalanceToast.status, 'success'),
+    const { gatewayPage, toast: amountToast } = await rechargeWalletPage.enterAmountAndPayWithBkash('12');
+    await recordToastStep(
+      gatewayPage,
+      `Amount given and bKash selected — ${amountToast.message || amountToast.status}`,
+      amountToast,
+      'success',
     );
+    if (amountToast.status === 'failed') {
+      await stopOnToastFailure(amountToast.message);
+    }
+
+    const bkashNumberToast = await rechargeWalletPage.enterBkashNumberAndSubmit(gatewayPage, bkashNumber);
+    await recordToastStep(
+      gatewayPage,
+      `bKash number given — ${bkashNumberToast.message || bkashNumberToast.status}`,
+      bkashNumberToast,
+      'success',
+    );
+    if (bkashNumberToast.status === 'failed') {
+      await stopOnToastFailure(bkashNumberToast.message);
+    }
+
+    await gatewayPage.waitForLoadState('domcontentloaded').catch(() => undefined);
+    await gatewayPage.waitForTimeout(400);
+    const confirmToast = await captureAndReadToast(gatewayPage, 800);
+    await recordToastStep(gatewayPage, 'Confirmation given', confirmToast, 'success');
+    if (confirmToast.status === 'failed') {
+      await stopOnToastFailure(confirmToast.message);
+    }
+
+    const otpToast = await rechargeWalletPage.enterVerificationCodeAndConfirm(
+      gatewayPage,
+      bkashVerificationCode,
+    );
+    await recordToastStep(
+      gatewayPage,
+      `OTP given — ${otpToast.message || otpToast.status}`,
+      otpToast,
+      'success',
+    );
+    if (otpToast.status === 'failed') {
+      await stopOnToastFailure(otpToast.message);
+    }
+
+    const pinToast = await rechargeWalletPage.enterPinAndConfirm(gatewayPage, bkashPin);
+    await recordToastStep(
+      gatewayPage,
+      `PIN given — ${pinToast.message || pinToast.status}`,
+      pinToast,
+      'success',
+    );
+    if (pinToast.status === 'failed') {
+      await stopOnToastFailure(pinToast.message);
+    }
+
+    const paymentDecision = await rechargeWalletPage.waitForDashboardAndGetPaymentStatus(gatewayPage);
+    const finalStatusLabel =
+      paymentDecision.status === 'success'
+        ? 'Final: payment successful'
+        : paymentDecision.status === 'failed'
+          ? 'Final: payment failed'
+          : 'Final: unknown payment status';
+    const finalToast = await captureAndReadToast(paymentDecision.page, 1000);
+    await recordToastStep(paymentDecision.page, finalStatusLabel, finalToast, 'neutral');
+
+    if (paymentDecision.status === 'failed' || finalToast.status === 'failed') {
+      const failedScreenshotPath = `test-results/payment-status-failed-${Date.now()}.png`;
+      const buf = finalToast.screenshot ?? (await silentScreenshot(paymentDecision.page));
+      if (buf) fs.writeFileSync(failedScreenshotPath, buf);
+      await testInfo.attach('payment-status-failed', { path: failedScreenshotPath, contentType: 'image/png' });
+      await stopOnToastFailure(
+        finalToast.message || 'Payment status is failed/invalid after returning to dashboard.',
+      );
+    }
+
+    if (paymentDecision.status === 'unknown') {
+      overall = 'failed';
+      throw new Error('Could not determine payment status after returning to dashboard.');
+    }
+
+    await page.bringToFront().catch(() => undefined);
+
+    const checkBalanceToast = await rechargeWalletPage.clickCheckBalance();
+    await recordToastStep(page, 'Check Balance', checkBalanceToast, 'success');
 
     const darkModeScreenshot = await rechargeWalletPage.clickDarkModeToggle();
     await report.addStepWithBuffer(darkModeScreenshot, page, 'Dark mode', 'success');
 
-    if (rechargePassed && overall !== 'failed') overall = 'passed';
-
+    overall = 'passed';
   } catch (error) {
     overall = 'failed';
+    if (!report.toastFailureRecorded) {
+      const toast = await captureToastOrQuickScreenshot(page, 1200);
+      await report
+        .recordToastFeedback(page, 'Recharge section failed state', toast, {
+          defaultForNone: 'failed',
+          includeMessageInTitle: true,
+        })
+        .catch(() => undefined);
+    }
     logFlowFailure('Recharge', error);
-    await report.addStepWithBuffer(await silentScreenshot(page) ?? null, page, 'Recharge section failed state', 'failed').catch(() => undefined);
+    throw error;
   } finally {
-    report.finalize(overall);
+    if (report.toastFailureRecorded || overall === 'failed') overall = 'failed';
+    report.finalize(overall === 'passed' ? 'passed' : 'failed');
     if (process.env.PAUSE_AFTER_RECHARGE === '1') {
       await page.pause();
     }
   }
 });
-
-/**
- * Maps a ToastCapture status to an HTML report badge.
- * `defaultForNone` controls what badge to use when no toast was detected:
- *  - 'success' for navigation/action steps where no toast = everything is fine
- *  - 'neutral' for outcome steps where we're explicitly waiting for a result
- */
-function toastBadge(
-  status: 'success' | 'failed' | 'none',
-  defaultForNone: 'success' | 'neutral' = 'neutral',
-): 'success' | 'failed' | 'neutral' {
-  if (status === 'success') return 'success';
-  if (status === 'failed')  return 'failed';
-  return defaultForNone;
-}
