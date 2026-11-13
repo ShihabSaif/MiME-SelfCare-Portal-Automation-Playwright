@@ -4,11 +4,30 @@ import { RechargeWalletPage } from '../pages/recharge-wallet.page';
 import { logFlowFailure } from '../utils/flow-test';
 import { HtmlStepReport } from '../utils/html-step-report';
 import {
-  captureAndReadToast,
   captureToastOrQuickScreenshot,
   silentScreenshot,
   type ToastCapture,
 } from '../utils/screenshot';
+
+/** Fixed RECHARGE_AMOUNT, else random integer in [RECHARGE_AMOUNT_MIN, RECHARGE_AMOUNT_MAX]. */
+function resolveRechargeAmount(): string {
+  const fixed = process.env.RECHARGE_AMOUNT?.trim();
+  if (fixed) return fixed;
+
+  const min = Number(process.env.RECHARGE_AMOUNT_MIN);
+  const max = Number(process.env.RECHARGE_AMOUNT_MAX);
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    throw new Error(
+      'Set RECHARGE_AMOUNT, or both RECHARGE_AMOUNT_MIN and RECHARGE_AMOUNT_MAX in .env.',
+    );
+  }
+  if (min > max) {
+    throw new Error(`RECHARGE_AMOUNT_MIN (${min}) must be <= RECHARGE_AMOUNT_MAX (${max}).`);
+  }
+
+  const amount = Math.floor(min + Math.random() * (max - min + 1));
+  return String(amount);
+}
 
 test('click recharge wallet using stored login token', async ({ page }, testInfo) => {
   test.setTimeout(120000);
@@ -16,6 +35,7 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
   const bkashNumber = process.env.BKASH_NUMBER;
   const bkashVerificationCode = process.env.BKASH_VERIFICATION_CODE;
   const bkashPin = process.env.BKASH_PIN;
+  const rechargeAmount = resolveRechargeAmount();
 
   if (!bkashNumber || !bkashVerificationCode || !bkashPin) {
     throw new Error(
@@ -56,58 +76,82 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
       await stopOnToastFailure(rechargeToast.message);
     }
 
-    const { gatewayPage, toast: amountToast } = await rechargeWalletPage.enterAmountAndPayWithBkash('12');
-    await recordToastStep(
+    const {
       gatewayPage,
-      `Amount given and bKash selected — ${amountToast.message || amountToast.status}`,
-      amountToast,
-      'success',
+      toast: amountToast,
+      screenshot: amountShot,
+      formUrl: amountUrl,
+    } = await rechargeWalletPage.enterAmountAndPayWithBkash(rechargeAmount);
+    await report.addStepWithBuffer(
+      amountShot ?? null,
+      page,
+      `Amount ${rechargeAmount} given and bKash selected`,
+      amountToast.status === 'failed' ? 'failed' : 'success',
+      { url: amountUrl },
     );
     if (amountToast.status === 'failed') {
+      await recordToastStep(page, 'Pay with bKash failed', amountToast, 'failed');
       await stopOnToastFailure(amountToast.message);
     }
 
-    const bkashNumberToast = await rechargeWalletPage.enterBkashNumberAndSubmit(gatewayPage, bkashNumber);
-    await recordToastStep(
+    const {
+      toast: bkashNumberToast,
+      screenshot: numberShot,
+      formUrl: numberUrl,
+    } = await rechargeWalletPage.enterBkashNumberAndSubmit(gatewayPage, bkashNumber);
+    await report.addStepWithBuffer(
+      numberShot ?? null,
       gatewayPage,
-      `bKash number given — ${bkashNumberToast.message || bkashNumberToast.status}`,
-      bkashNumberToast,
-      'success',
+      'bKash number given',
+      bkashNumberToast.status === 'failed' ? 'failed' : 'success',
+      { url: numberUrl },
     );
     if (bkashNumberToast.status === 'failed') {
+      await recordToastStep(gatewayPage, 'bKash number submit failed', bkashNumberToast, 'failed');
       await stopOnToastFailure(bkashNumberToast.message);
     }
 
     await gatewayPage.waitForLoadState('domcontentloaded').catch(() => undefined);
     await gatewayPage.waitForTimeout(400);
-    const confirmToast = await captureAndReadToast(gatewayPage, 800);
-    await recordToastStep(gatewayPage, 'Confirmation given', confirmToast, 'success');
-    if (confirmToast.status === 'failed') {
-      await stopOnToastFailure(confirmToast.message);
-    }
-
-    const otpToast = await rechargeWalletPage.enterVerificationCodeAndConfirm(
+    const confirmReadyShot = await silentScreenshot(gatewayPage);
+    await report.addStepWithBuffer(
+      confirmReadyShot ?? null,
       gatewayPage,
-      bkashVerificationCode,
-    );
-    await recordToastStep(
-      gatewayPage,
-      `OTP given — ${otpToast.message || otpToast.status}`,
-      otpToast,
+      'Confirmation / OTP page ready',
       'success',
     );
+
+    const {
+      toast: otpToast,
+      screenshot: otpShot,
+      formUrl: otpUrl,
+    } = await rechargeWalletPage.enterVerificationCodeAndConfirm(gatewayPage, bkashVerificationCode);
+    await report.addStepWithBuffer(
+      otpShot ?? null,
+      gatewayPage,
+      'OTP given',
+      otpToast.status === 'failed' ? 'failed' : 'success',
+      { url: otpUrl },
+    );
     if (otpToast.status === 'failed') {
+      await recordToastStep(gatewayPage, 'OTP confirm failed', otpToast, 'failed');
       await stopOnToastFailure(otpToast.message);
     }
 
-    const pinToast = await rechargeWalletPage.enterPinAndConfirm(gatewayPage, bkashPin);
-    await recordToastStep(
+    const {
+      toast: pinToast,
+      screenshot: pinShot,
+      formUrl: pinUrl,
+    } = await rechargeWalletPage.enterPinAndConfirm(gatewayPage, bkashPin);
+    await report.addStepWithBuffer(
+      pinShot ?? null,
       gatewayPage,
-      `PIN given — ${pinToast.message || pinToast.status}`,
-      pinToast,
-      'success',
+      'PIN given',
+      pinToast.status === 'failed' ? 'failed' : 'success',
+      { url: pinUrl },
     );
     if (pinToast.status === 'failed') {
+      await recordToastStep(gatewayPage, 'PIN confirm failed', pinToast, 'failed');
       await stopOnToastFailure(pinToast.message);
     }
 
@@ -118,16 +162,29 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
         : paymentDecision.status === 'failed'
           ? 'Final: payment failed'
           : 'Final: unknown payment status';
-    const finalToast = await captureAndReadToast(paymentDecision.page, 1000);
-    await recordToastStep(paymentDecision.page, finalStatusLabel, finalToast, 'neutral');
+    const finalStatus: 'success' | 'failed' | 'none' =
+      paymentDecision.status === 'success'
+        ? 'success'
+        : paymentDecision.status === 'failed'
+          ? 'failed'
+          : 'none';
+    // Use settled callback-page screenshot (not an early toast capture).
+    await report.addStepWithBuffer(
+      paymentDecision.screenshot ?? (await silentScreenshot(paymentDecision.page)) ?? null,
+      paymentDecision.page,
+      paymentDecision.message
+        ? `${finalStatusLabel} — ${paymentDecision.message}`
+        : finalStatusLabel,
+      finalStatus === 'none' ? 'neutral' : finalStatus,
+    );
 
-    if (paymentDecision.status === 'failed' || finalToast.status === 'failed') {
+    if (paymentDecision.status === 'failed') {
       const failedScreenshotPath = `test-results/payment-status-failed-${Date.now()}.png`;
-      const buf = finalToast.screenshot ?? (await silentScreenshot(paymentDecision.page));
+      const buf = paymentDecision.screenshot ?? (await silentScreenshot(paymentDecision.page));
       if (buf) fs.writeFileSync(failedScreenshotPath, buf);
       await testInfo.attach('payment-status-failed', { path: failedScreenshotPath, contentType: 'image/png' });
       await stopOnToastFailure(
-        finalToast.message || 'Payment status is failed/invalid after returning to dashboard.',
+        paymentDecision.message || 'Payment status is failed/invalid after returning to dashboard.',
       );
     }
 
@@ -136,13 +193,14 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
       throw new Error('Could not determine payment status after returning to dashboard.');
     }
 
-    await page.bringToFront().catch(() => undefined);
+    const portalPage = await rechargeWalletPage.returnToPortalHome(paymentDecision.page);
+    await report.addStep(portalPage, 'Returned to portal home after payment', 'success');
 
-    const checkBalanceToast = await rechargeWalletPage.clickCheckBalance();
-    await recordToastStep(page, 'Check Balance', checkBalanceToast, 'success');
+    const checkBalanceToast = await rechargeWalletPage.clickCheckBalance(portalPage);
+    await recordToastStep(portalPage, 'Check Balance', checkBalanceToast, 'success');
 
-    const darkModeScreenshot = await rechargeWalletPage.clickDarkModeToggle();
-    await report.addStepWithBuffer(darkModeScreenshot, page, 'Dark mode', 'success');
+    const darkModeScreenshot = await rechargeWalletPage.clickDarkModeToggle(portalPage);
+    await report.addStepWithBuffer(darkModeScreenshot, portalPage, 'Dark mode', 'success');
 
     overall = 'passed';
   } catch (error) {

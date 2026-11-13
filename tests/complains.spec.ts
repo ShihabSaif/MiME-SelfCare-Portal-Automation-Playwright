@@ -69,6 +69,14 @@ test('open Complains section', async ({ page }) => {
       await complainsPage.selectFirstServiceLineOption();
       await report.addStep(page, 'First Service Line option selected for Create', 'success');
 
+      const createFormShot = await complainsPage.screenshotCreateTicketForm();
+      await report.addStepWithBuffer(
+        createFormShot ?? null,
+        page,
+        'Create Ticket form filled (before Create)',
+        'success',
+      );
+
       await complainsPage.clickCreateTicket();
       const ticketFeedback = await complainsPage.expectTicketCreatedSuccessfully();
 

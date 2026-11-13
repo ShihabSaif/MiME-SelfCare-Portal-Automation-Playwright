@@ -159,6 +159,7 @@ export class RechargeWalletSslPage {
     gatewayPage: Page;
     toast: ToastCapture;
     screenshot?: Buffer;
+    formUrl: string;
   }> {
     await this.waitForRechargePaymentPage();
 
@@ -171,6 +172,7 @@ export class RechargeWalletSslPage {
     const payButton = await this.payWithSslCommerzButton();
     await payButton.scrollIntoViewIfNeeded().catch(() => undefined);
     await this.page.waitForTimeout(this.screenshotSettleMs);
+    const formUrl = this.page.url();
     const screenshot = await silentScreenshot(this.page);
 
     const popupPromise = this.page.context().waitForEvent('page', { timeout: 12000 }).catch(() => null);
@@ -190,7 +192,7 @@ export class RechargeWalletSslPage {
     }
     await gatewayPage.waitForLoadState('domcontentloaded').catch(() => undefined);
 
-    return { gatewayPage, toast, screenshot };
+    return { gatewayPage, toast, screenshot, formUrl };
   }
 
   private async screenshotStep(page: Page, title: string, ready?: Locator): Promise<SslGatewayStep> {
@@ -291,8 +293,9 @@ export class RechargeWalletSslPage {
       12000,
       'Sandbox Success button',
     );
+    // Capture sandbox result page with Success button visible, before clicking.
+    steps.push(await this.screenshotStep(activePage, 'Sandbox Success ready (before click)', successButton));
     activePage = await this.clickWithPossibleNavigation(activePage, successButton);
-    steps.push(await this.screenshotStep(activePage, 'Sandbox Success clicked'));
 
     const successCard = await this.waitForPaymentSuccessCallback(activePage);
     steps.push(successCard);

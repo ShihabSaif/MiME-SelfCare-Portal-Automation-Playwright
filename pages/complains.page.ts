@@ -344,6 +344,14 @@ export class ComplainsPage {
     }
   }
 
+  /** Screenshot of filled Create Ticket modal before clicking Create. */
+  async screenshotCreateTicketForm(): Promise<Buffer | undefined> {
+    const modal = this.ticketModal();
+    await modal.waitFor({ state: 'visible', timeout: 5000 }).catch(() => undefined);
+    await this.page.waitForTimeout(150);
+    return silentScreenshot(this.page);
+  }
+
   async clickCreateTicket(): Promise<void> {
     const modal = this.ticketModal();
     const createButton = await this.firstVisible([

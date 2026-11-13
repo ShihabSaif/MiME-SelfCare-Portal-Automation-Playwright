@@ -165,6 +165,7 @@ export class HtmlStepReport {
     page: Page,
     title: string,
     status: StepStatus = 'success',
+    options?: { url?: string },
   ): Promise<void> {
     const state = this.readState();
     this.stepIndex = state.steps.length + 1;
@@ -183,7 +184,7 @@ export class HtmlStepReport {
       imageFile,
       status,
       timestampIso: new Date().toISOString(),
-      url: page.url(),
+      url: options?.url ?? page.url(),
     });
     this.writeState(state);
   }

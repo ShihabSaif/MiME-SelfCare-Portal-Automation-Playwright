@@ -58,7 +58,7 @@ test('recharge wallet via SSL Commerz', async ({ page }, testInfo) => {
       await stopOnToastFailure(rechargeToast.message);
     }
 
-    const { gatewayPage, toast: payToast, screenshot } =
+    const { gatewayPage, toast: payToast, screenshot, formUrl } =
       await rechargeSslPage.enterAmountAndPayWithSslCommerz(rechargeAmount);
 
     await report.addStepWithBuffer(
@@ -66,6 +66,7 @@ test('recharge wallet via SSL Commerz', async ({ page }, testInfo) => {
       page,
       `Amount ${rechargeAmount} — SSL Commerz selected`,
       payToast.status === 'failed' ? 'failed' : 'success',
+      { url: formUrl },
     );
 
     if (payToast.status === 'failed') {

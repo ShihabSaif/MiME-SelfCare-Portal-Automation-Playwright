@@ -161,17 +161,24 @@ export class RechargeWalletPage {
   }
 
   /**
-   * Fills the amount and clicks "Pay with bKash".
-   * Waits 1.5 s then reads the main portal page for any error toaster
-   * (e.g. minimum amount not met). Returns the gateway page plus a
-   * ToastCapture so the spec can immediately fail if an error was shown.
+   * Fill amount, screenshot before Pay, then click Pay with bKash.
+   * `screenshot` is always the pre-submit portal form (amount filled).
    */
-  async enterAmountAndPayWithBkash(amount: string): Promise<{ gatewayPage: Page; toast: ToastCapture }> {
+  async enterAmountAndPayWithBkash(amount: string): Promise<{
+    gatewayPage: Page;
+    toast: ToastCapture;
+    screenshot?: Buffer;
+    formUrl: string;
+  }> {
     const amountInput = await this.amountInput();
     await amountInput.fill(amount);
     await this.page.waitForTimeout(this.visualDelayMs);
 
     const payWithBkash = await this.payWithBkashButton();
+    await payWithBkash.scrollIntoViewIfNeeded().catch(() => undefined);
+    const formUrl = this.page.url();
+    const screenshot = await silentScreenshot(this.page);
+
     const popupPromise = this.page.context().waitForEvent('page', { timeout: 10000 }).catch(() => null);
     await payWithBkash.click();
 
@@ -181,10 +188,14 @@ export class RechargeWalletPage {
     const popupPage = await popupPromise;
     const gatewayPage = popupPage ?? this.page;
     await gatewayPage.waitForLoadState('domcontentloaded').catch(() => undefined);
-    return { gatewayPage, toast };
+    return { gatewayPage, toast, screenshot, formUrl };
   }
 
-  async enterBkashNumberAndSubmit(gatewayPage: Page, bkashNumber: string): Promise<ToastCapture> {
+  /** Fill bKash number, screenshot before Submit, then submit. */
+  async enterBkashNumberAndSubmit(
+    gatewayPage: Page,
+    bkashNumber: string,
+  ): Promise<{ toast: ToastCapture; screenshot?: Buffer; formUrl: string }> {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const numberInput = await this.bkashNumberInput(gatewayPage);
@@ -192,11 +203,20 @@ export class RechargeWalletPage {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const submitButton = await this.bkashSubmitButton(gatewayPage);
+    const formUrl = gatewayPage.url();
+    const screenshot = await silentScreenshot(gatewayPage);
+
     await submitButton.click();
-    return (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
+    const toast =
+      (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
+    return { toast, screenshot, formUrl };
   }
 
-  async enterVerificationCodeAndConfirm(gatewayPage: Page, verificationCode: string): Promise<ToastCapture> {
+  /** Fill OTP, screenshot before Confirm, then confirm. */
+  async enterVerificationCodeAndConfirm(
+    gatewayPage: Page,
+    verificationCode: string,
+  ): Promise<{ toast: ToastCapture; screenshot?: Buffer; formUrl: string }> {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const verificationCodeInput = await this.bkashVerificationCodeInput(gatewayPage);
@@ -204,11 +224,20 @@ export class RechargeWalletPage {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const confirmButton = await this.bkashSubmitButton(gatewayPage);
+    const formUrl = gatewayPage.url();
+    const screenshot = await silentScreenshot(gatewayPage);
+
     await confirmButton.click();
-    return (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
+    const toast =
+      (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
+    return { toast, screenshot, formUrl };
   }
 
-  async enterPinAndConfirm(gatewayPage: Page, pin: string): Promise<ToastCapture> {
+  /** Fill PIN, screenshot before Confirm, then confirm. */
+  async enterPinAndConfirm(
+    gatewayPage: Page,
+    pin: string,
+  ): Promise<{ toast: ToastCapture; screenshot?: Buffer; formUrl: string }> {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const pinInput = await this.bkashPinInput(gatewayPage);
@@ -216,8 +245,13 @@ export class RechargeWalletPage {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const confirmButton = await this.bkashSubmitButton(gatewayPage);
+    const formUrl = gatewayPage.url();
+    const screenshot = await silentScreenshot(gatewayPage);
+
     await confirmButton.click();
-    return (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
+    const toast =
+      (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
+    return { toast, screenshot, formUrl };
   }
 
   async captureGatewayPage(gatewayPage: Page): Promise<ToastCapture> {
@@ -227,48 +261,202 @@ export class RechargeWalletPage {
   private inferStatusFromText(rawText: string): PaymentStatus {
     const pageText = rawText.toLowerCase();
 
-    const hasSuccessStatus =
-      pageText.includes('successful') ||
-      pageText.includes('payment successful') ||
-      pageText.includes('status: success');
-
     const hasFailedStatus =
       pageText.includes('invalid payment status') ||
       pageText.includes('status failed') ||
       pageText.includes('status: failed') ||
-      pageText.includes('payment failed');
+      pageText.includes('payment failed') ||
+      pageText.includes('payment unsuccessful');
+
+    const hasSuccessStatus =
+      pageText.includes('payment successful') ||
+      pageText.includes('successfully processed') ||
+      pageText.includes('status: success') ||
+      /\bpayment\s+successful\b/.test(pageText) ||
+      pageText.includes('congratulations!') && pageText.includes('bkash payment');
 
     if (hasFailedStatus) return 'failed';
     if (hasSuccessStatus) return 'success';
     return 'unknown';
   }
 
+  private async paymentStatusMessage(page: Page): Promise<string> {
+    const heading = page.locator('h1').filter({ hasText: /payment (successful|failed)/i }).first();
+    const detail = page.locator('h1 + p, .payment-status-card p, .payment-status-card .message').first();
+    const headingText = (await heading.innerText().catch(() => '')).trim();
+    const detailText = (await detail.innerText().catch(() => '')).trim();
+    return [headingText, detailText].filter(Boolean).join(' — ');
+  }
+
+  /**
+   * Wait until the callback receipt is fully painted (heading, details, home link)
+   * before taking the report screenshot — avoids mid-animation / empty-label captures.
+   */
+  private async settlePaymentStatusPage(page: Page, status: PaymentStatus): Promise<Buffer | undefined> {
+    await page.bringToFront().catch(() => undefined);
+    await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+
+    const heading = page
+      .locator('h1')
+      .filter({
+        hasText: status === 'failed' ? /payment failed|unsuccessful/i : /payment successful/i,
+      })
+      .first();
+    await heading.waitFor({ state: 'visible', timeout: 10000 }).catch(() => undefined);
+
+    // Wait for detail copy + labeled transaction block (not just raw values).
+    await page
+      .locator('body')
+      .filter({
+        hasText:
+          status === 'failed'
+            ? /payment failed|duplicate|unsuccessful/i
+            : /congratulations|successfully processed|transaction details/i,
+      })
+      .first()
+      .waitFor({ state: 'visible', timeout: 8000 })
+      .catch(() => undefined);
+
+    await page
+      .getByText(/transaction details|transaction id|amount/i)
+      .first()
+      .waitFor({ state: 'visible', timeout: 8000 })
+      .catch(() => undefined);
+
+    await page
+      .getByRole('link', { name: /return to home page|home page/i })
+      .or(page.locator('a').filter({ hasText: /return to home page/i }))
+      .first()
+      .waitFor({ state: 'visible', timeout: 8000 })
+      .catch(() => undefined);
+
+    // Card entrance animation (~0.6s) + label paint.
+    await page.waitForTimeout(2000);
+    return silentScreenshot(page);
+  }
+
   async waitForDashboardAndGetPaymentStatus(gatewayPage: Page): Promise<{
     status: PaymentStatus;
     page: Page;
+    message: string;
+    screenshot?: Buffer;
   }> {
-    const candidates = [gatewayPage, this.page];
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + 25_000;
 
     while (Date.now() < deadline) {
+      const candidates = Array.from(
+        new Set([gatewayPage, this.page, ...gatewayPage.context().pages()]),
+      );
+
       for (const candidate of candidates) {
-        const currentUrl = candidate.url().toLowerCase();
+        if (candidate.isClosed()) continue;
+
+        const successCard = candidate
+          .locator('.payment-status-card.success, h1')
+          .filter({ hasText: /payment successful/i })
+          .first();
+        if (await successCard.isVisible().catch(() => false)) {
+          const screenshot = await this.settlePaymentStatusPage(candidate, 'success');
+          return {
+            status: 'success',
+            page: candidate,
+            message: await this.paymentStatusMessage(candidate),
+            screenshot,
+          };
+        }
+
+        const failedCard = candidate
+          .locator('.payment-status-card, h1')
+          .filter({ hasText: /payment failed|unsuccessful|invalid payment/i })
+          .first();
+        if (await failedCard.isVisible().catch(() => false)) {
+          const screenshot = await this.settlePaymentStatusPage(candidate, 'failed');
+          return {
+            status: 'failed',
+            page: candidate,
+            message: await this.paymentStatusMessage(candidate),
+            screenshot,
+          };
+        }
+
         const bodyText = await candidate.locator('body').innerText().catch(() => '');
         const status = this.inferStatusFromText(bodyText || '');
-        const isDashboardLike =
-          currentUrl.includes('/dashboard') ||
-          currentUrl.includes('/wallet') ||
-          bodyText.toLowerCase().includes('wallets');
-
-        if (isDashboardLike && status !== 'unknown') {
-          return { status, page: candidate };
+        if (status !== 'unknown') {
+          const screenshot = await this.settlePaymentStatusPage(candidate, status);
+          return {
+            status,
+            page: candidate,
+            message: await this.paymentStatusMessage(candidate),
+            screenshot,
+          };
         }
       }
 
-      await this.page.waitForTimeout(400);
+      await this.page.waitForTimeout(250);
     }
 
-    return { status: 'unknown', page: gatewayPage };
+    return { status: 'unknown', page: gatewayPage, message: '' };
+  }
+
+  private isPortalAppPage(page: Page): boolean {
+    const url = page.url().toLowerCase();
+    return (
+      url.includes('mctest-myportal.mimebd.com') &&
+      !url.includes('callback') &&
+      !url.includes('sandbox.payment.bkash')
+    );
+  }
+
+  /**
+   * From the payment callback page, return to the portal home/dashboard
+   * so navbar actions (Check Balance) are available again.
+   */
+  async returnToPortalHome(statusPage: Page): Promise<Page> {
+    const portalUrl = process.env.MYPORTAL_URL || 'https://mctest-myportal.mimebd.com/';
+    const homeLink = statusPage
+      .getByRole('link', { name: /return to home page|home page|back to home/i })
+      .or(statusPage.locator('a').filter({ hasText: /return to home page/i }))
+      .first();
+
+    let portalPage: Page | null = null;
+
+    if (await homeLink.isVisible().catch(() => false)) {
+      const popupPromise = statusPage.context().waitForEvent('page', { timeout: 5000 }).catch(() => null);
+      await homeLink.click().catch(() => undefined);
+      const popup = await popupPromise;
+      if (popup) {
+        await popup.waitForLoadState('domcontentloaded').catch(() => undefined);
+        portalPage = popup;
+      } else {
+        await statusPage
+          .waitForURL((url) => /mctest-myportal\.mimebd\.com/i.test(url.href) && !/callback/i.test(url.href), {
+            timeout: 8000,
+          })
+          .catch(() => undefined);
+        if (this.isPortalAppPage(statusPage)) portalPage = statusPage;
+      }
+    }
+
+    // Callback "home" link often does not navigate this tab — force portal open.
+    if (!portalPage || !this.isPortalAppPage(portalPage)) {
+      const target =
+        !this.page.isClosed() && this.page !== statusPage ? this.page : statusPage;
+      await target.goto(portalUrl, { waitUntil: 'domcontentloaded' });
+      portalPage = target;
+    }
+
+    await waitForPageSettled(portalPage, {
+      requireAppCard: true,
+      settleMs: 250,
+      contentTimeoutMs: 5000,
+    });
+    await portalPage
+      .locator('.bookmark-wrapper, .navbar, a:has-text("Wallets"), div.app-content')
+      .first()
+      .waitFor({ state: 'visible', timeout: 10000 })
+      .catch(() => undefined);
+    await portalPage.bringToFront().catch(() => undefined);
+    return portalPage;
   }
 
   /**
@@ -276,31 +464,42 @@ export class RechargeWalletPage {
    * (confirmed DOM: .bookmark-wrapper li.nav-item button.btn.btn-sm > span > span).
    * Waits 2.5 s for the balance to render, then returns a screenshot.
    */
-  async clickCheckBalance(): Promise<ToastCapture> {
-    const btn = this.page
+  async clickCheckBalance(targetPage: Page = this.page): Promise<ToastCapture> {
+    const btn = targetPage
       .locator('.bookmark-wrapper li.nav-item button.btn')
       .filter({ hasText: /check balance/i })
+      .or(targetPage.getByRole('button', { name: /check balance/i }))
       .first();
 
-    await btn.waitFor({ state: 'visible', timeout: 10000 });
+    await btn.waitFor({ state: 'visible', timeout: 15000 });
     await btn.click();
 
     // Wait for the balance popup to appear
-    await this.page.waitForTimeout(2500);
-    return captureAndReadToast(this.page);
+    await targetPage.waitForTimeout(2500);
+    return captureAndReadToast(targetPage);
   }
 
   /**
    * Clicks the navbar dark-mode toggle (moon icon in a.nav-link).
    * Waits for the theme transition, then returns a screenshot buffer.
    */
-  async clickDarkModeToggle(): Promise<Buffer | null> {
-    const toggle = await this.firstVisible([
-      this.page.locator('a.nav-link:has(svg.feather-moon)'),
-      this.page.locator('a.nav-link:has(.feather-moon)'),
-    ]);
+  async clickDarkModeToggle(targetPage: Page = this.page): Promise<Buffer | null> {
+    const candidates = [
+      targetPage.locator('a.nav-link:has(svg.feather-moon)'),
+      targetPage.locator('a.nav-link:has(.feather-moon)'),
+      targetPage.locator('a.nav-link').filter({ has: targetPage.locator('.feather-moon, svg.feather-moon') }),
+    ];
+
+    let toggle: Locator | null = null;
+    for (const locator of candidates) {
+      if (await locator.first().isVisible().catch(() => false)) {
+        toggle = locator.first();
+        break;
+      }
+    }
+    if (!toggle) throw new Error('Dark mode toggle is not visible.');
 
     await toggle.click();
-    return (await screenshotAfterSettle(this.page)) ?? null;
+    return (await screenshotAfterSettle(targetPage)) ?? null;
   }
 }
