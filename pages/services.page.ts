@@ -903,6 +903,303 @@ export class ServicesPage {
     await this.clickKothonRowDropdownOption(optionName);
     return this.expectModalByTitle(titlePattern);
   }
+
+  /** Kothon list search input — placeholder "Search by mobile or SIP number". */
+  kothonSearchInput(): Locator {
+    const section = this.servicesDashboardSection();
+    return section
+      .getByPlaceholder(/search by mobile or sip number/i)
+      .or(section.locator('input[placeholder*="SIP" i], input[placeholder*="mobile" i]'))
+      .first();
+  }
+
+  /**
+   * Type into the Kothon search field and wait for the filtered list to settle.
+   * Returns a screenshot of the search results.
+   */
+  async searchKothonByMobileOrSip(query: string): Promise<Buffer | undefined> {
+    const input = this.kothonSearchInput();
+    await expect(input).toBeVisible({ timeout: 10000 });
+    await input.scrollIntoViewIfNeeded();
+    await input.click({ timeout: 5000 });
+    await input.fill('');
+    await input.fill(query);
+    // Many tables filter on input; also try Enter for servers that require it.
+    await input.press('Enter').catch(() => undefined);
+    await waitForOverlaysGone(this.page, 5000);
+    const loader = this.page.locator('.custom-image-loader').first();
+    const loaderShown = await loader
+      .waitFor({ state: 'visible', timeout: 400 })
+      .then(() => true)
+      .catch(() => false);
+    if (loaderShown) {
+      await loader.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => undefined);
+    }
+    await waitForPageSettled(this.page, { settleMs: 250, timeoutMs: 5000, contentTimeoutMs: 1500 });
+    return silentScreenshot(this.page);
+  }
+
+  // ── MiME Talk tab ─────────────────────────────────────────────────────────
+
+  private mimeTalkActivePane(): Locator {
+    return this.servicesDashboardSection()
+      .locator('.tab-pane.active, [role="tabpanel"]:not([hidden])')
+      .first();
+  }
+
+  private async clickMimeTalkActionButton(namePattern: RegExp): Promise<void> {
+    const pane = this.mimeTalkActivePane();
+    let btn = pane.getByRole('button', { name: namePattern });
+    if (!(await btn.first().isVisible().catch(() => false))) {
+      btn = this.servicesDashboardSection().getByRole('button', { name: namePattern });
+    }
+    if (!(await btn.first().isVisible().catch(() => false))) {
+      btn = this.page.getByRole('button', { name: namePattern });
+    }
+    const target = btn.first();
+    await expect(target).toBeVisible({ timeout: 15000 });
+    await target.scrollIntoViewIfNeeded();
+    await target.click({ timeout: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 250, timeoutMs: 5000, contentTimeoutMs: 1500 });
+  }
+
+  async clickMimeTalkSearchCdrs(): Promise<void> {
+    await this.clickMimeTalkActionButton(/search cdrs?/i);
+  }
+
+  async expectSearchCdrsModalVisible(): Promise<Locator> {
+    return this.expectModalByTitle(/search cdrs?/i);
+  }
+
+  /** SIP Number `<select class="custom-select">` inside Search CDRs modal. */
+  searchCdrsSipSelect(modal: Locator): Locator {
+    return modal.locator('select.custom-select, select').filter({ hasText: /select sip/i }).first();
+  }
+
+  async selectSearchCdrsFirstSipOption(modal: Locator): Promise<string> {
+    const select = this.searchCdrsSipSelect(modal);
+    await expect(select).toBeVisible({ timeout: 10000 });
+    const options = select.locator('option');
+    const count = await options.count();
+    if (count < 2) throw new Error('Search CDRs SIP dropdown has no selectable options.');
+    const value = (await options.nth(1).getAttribute('value')) || '';
+    const label = ((await options.nth(1).innerText()) || value).trim();
+    await select.selectOption({ index: 1 });
+    await waitForPageSettled(this.page, { settleMs: 150, timeoutMs: 3000, contentTimeoutMs: 1000 });
+    return label || value;
+  }
+
+  async clickSearchCdrsClear(modal: Locator): Promise<void> {
+    const clear = modal.getByRole('button', { name: /^clear$/i }).first();
+    await expect(clear).toBeVisible({ timeout: 8000 });
+    await clear.click({ timeout: 8000 });
+    await waitForPageSettled(this.page, { settleMs: 200, timeoutMs: 3000, contentTimeoutMs: 1000 });
+  }
+
+  async expectSearchCdrsSipCleared(modal: Locator): Promise<void> {
+    const select = this.searchCdrsSipSelect(modal);
+    await expect(select).toHaveValue('', { timeout: 5000 });
+  }
+
+  async clickSearchCdrsSearch(modal: Locator): Promise<void> {
+    const search = modal.getByRole('button', { name: /^search$/i }).first();
+    await expect(search).toBeVisible({ timeout: 8000 });
+    await search.click({ timeout: 8000 });
+    await waitForPageSettled(this.page, { settleMs: 250, timeoutMs: 4000, contentTimeoutMs: 1200 });
+  }
+
+  async clickMimeTalkBulkRechargeUpload(): Promise<void> {
+    await this.clickMimeTalkActionButton(/^bulk recharge upload$/i);
+  }
+
+  async clickMimeTalkBulkSetLimitUpload(): Promise<void> {
+    await this.clickMimeTalkActionButton(/^bulk set limit upload$/i);
+  }
+
+  /** Bulk Set Limit Upload modal — title "Bulk Set Limit Selection". */
+  async expectBulkSetLimitModalVisible(): Promise<Locator> {
+    let modal = this.modalByTitle(/bulk set limit/i);
+    if (!(await modal.isVisible().catch(() => false))) {
+      modal = this.page
+        .getByRole('dialog')
+        .filter({ visible: true })
+        .filter({ hasText: /download demo file/i })
+        .filter({ hasText: /set limit|sip_number|limit/i })
+        .last();
+    }
+    await expect(modal).toBeVisible({ timeout: 15000 });
+    await waitForPageSettled(this.page, { settleMs: 200, timeoutMs: 4000, contentTimeoutMs: 1200 });
+    return modal;
+  }
+
+  /**
+   * Download demo → Browse → Upload inside a Bulk Selection-style modal.
+   * Returns paths/feedback for reporting. Caller closes the modal if still open.
+   */
+  async runBulkDemoUploadFlow(
+    modal: Locator,
+    saveDir: string,
+  ): Promise<{ demoFile: string; upload: BulkOnboardUploadFeedback }> {
+    const demoFile = await this.clickDownloadDemoFileAndSave(modal, saveDir);
+    await this.chooseBulkOnboardExcelViaBrowse(modal, demoFile);
+    await this.clickBulkOnboardModalUpload(modal);
+    const upload = await this.waitForBulkOnboardUploadFeedback(modal, { settleAfterMs: 500 });
+    return { demoFile, upload };
+  }
+
+  private mimeTalkFilterSelect(optionTextHint: RegExp): Locator {
+    return this.servicesDashboardSection()
+      .locator('select.custom-select, select')
+      .filter({ has: this.page.locator('option', { hasText: optionTextHint }) })
+      .first();
+  }
+
+  mimeTalkLimitStatusSelect(): Locator {
+    return this.mimeTalkFilterSelect(/^select limit status$/i);
+  }
+
+  mimeTalkBlockStatusSelect(): Locator {
+    return this.mimeTalkFilterSelect(/^select block status$/i);
+  }
+
+  async selectMimeTalkFilterOption(select: Locator, label: string): Promise<Buffer | undefined> {
+    await expect(select).toBeVisible({ timeout: 10000 });
+    await select.selectOption({ label });
+    await this.waitForMimeTalkListFiltered();
+    return silentScreenshot(this.page);
+  }
+
+  /**
+   * After Limit/Block filter (or search) change: wait for cube loader if it appears,
+   * then for table content to be ready before a report screenshot.
+   */
+  async waitForMimeTalkListFiltered(): Promise<void> {
+    const loader = this.page.locator('.custom-image-loader').first();
+    // Filter loads often start slightly after selectOption — allow up to 1.5s to appear.
+    const loaderShown = await loader
+      .waitFor({ state: 'visible', timeout: 1500 })
+      .then(() => true)
+      .catch(() => false);
+    if (loaderShown) {
+      await loader.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => undefined);
+    } else {
+      // No loader observed — still give the list a moment to re-render.
+      await this.page.waitForTimeout(700);
+    }
+    await waitForOverlaysGone(this.page, 8000);
+    // Ensure late loader flashes are gone before screenshot.
+    await loader.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => undefined);
+    const table = this.servicesDashboardSection().locator('table, .table').first();
+    await table.waitFor({ state: 'visible', timeout: 8000 }).catch(() => undefined);
+    await waitForPageSettled(this.page, { settleMs: 400, timeoutMs: 6000, contentTimeoutMs: 2000 });
+  }
+
+  /** Matched rows in MiME Talk Bulk Selection modal (Delete per row). */
+  mimeTalkBulkMatchedRows(modal: Locator): Locator {
+    return modal.locator('table tbody tr').filter({
+      has: this.page.getByRole('button', { name: /^delete$/i }),
+    });
+  }
+
+  async expectMimeTalkBulkMatchedRowCount(modal: Locator, count: number): Promise<void> {
+    await expect(this.mimeTalkBulkMatchedRows(modal)).toHaveCount(count, { timeout: 10000 });
+  }
+
+  async deleteFirstMimeTalkBulkMatchedRow(modal: Locator): Promise<void> {
+    const rows = this.mimeTalkBulkMatchedRows(modal);
+    await expect(rows.first()).toBeVisible({ timeout: 10000 });
+    const before = await rows.count();
+    await rows.first().getByRole('button', { name: /^delete$/i }).first().click({ timeout: 10000 });
+    await expect(this.mimeTalkBulkMatchedRows(modal)).toHaveCount(Math.max(0, before - 1), {
+      timeout: 10000,
+    });
+    await waitForPageSettled(this.page, { settleMs: 200, timeoutMs: 4000, contentTimeoutMs: 1200 });
+  }
+
+  async clickMimeTalkBulkSelectionNext(modal: Locator): Promise<void> {
+    const next = modal.getByRole('button', { name: /^next$/i }).first();
+    await expect(next).toBeEnabled({ timeout: 10000 });
+    await next.scrollIntoViewIfNeeded();
+    await next.click({ timeout: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 300, timeoutMs: 5000, contentTimeoutMs: 1500 });
+  }
+
+  /** Second-step modal after Next — "Bulk Recharge" confirm screen. */
+  async expectMimeTalkBulkRechargeConfirmModal(): Promise<Locator> {
+    let modal = this.modalByTitle(/bulk recharge/i);
+    if (!(await modal.isVisible().catch(() => false))) {
+      modal = this.page
+        .getByRole('dialog')
+        .filter({ visible: true })
+        .filter({ has: this.page.getByRole('button', { name: /confirm recharge/i }) })
+        .last();
+    }
+    await expect(modal).toBeVisible({ timeout: 15000 });
+    await expect(modal.getByRole('button', { name: /confirm recharge/i })).toBeVisible({
+      timeout: 10000,
+    });
+    await waitForPageSettled(this.page, { settleMs: 250, timeoutMs: 5000, contentTimeoutMs: 1500 });
+    return modal;
+  }
+
+  mimeTalkRechargeAmountSelect(modal: Locator): Locator {
+    return modal
+      .locator('select')
+      .filter({ has: this.page.locator('option', { hasText: /^default$/i }) })
+      .filter({ has: this.page.locator('option', { hasText: /^limit$/i }) })
+      .first();
+  }
+
+  async selectMimeTalkRechargeAmount(
+    modal: Locator,
+    label: 'Default' | 'Limit' | 'Consumed Amount',
+  ): Promise<Buffer | undefined> {
+    const select = this.mimeTalkRechargeAmountSelect(modal);
+    await expect(select).toBeVisible({ timeout: 10000 });
+    await select.selectOption({ label });
+    // List reloads when amount mode changes.
+    const loader = this.page.locator('.custom-image-loader').first();
+    const loaderShown = await loader
+      .waitFor({ state: 'visible', timeout: 1200 })
+      .then(() => true)
+      .catch(() => false);
+    if (loaderShown) {
+      await loader.waitFor({ state: 'hidden', timeout: 12000 }).catch(() => undefined);
+    } else {
+      await this.page.waitForTimeout(600);
+    }
+    await waitForPageSettled(this.page, { settleMs: 300, timeoutMs: 5000, contentTimeoutMs: 1500 });
+    return silentScreenshot(this.page);
+  }
+
+  async clickMimeTalkConfirmRecharge(modal: Locator): Promise<void> {
+    await this.waitForToastsGone(2000);
+    const confirm = modal.getByRole('button', { name: /confirm recharge/i }).first();
+    await expect(confirm).toBeEnabled({ timeout: 10000 });
+    await confirm.scrollIntoViewIfNeeded();
+    await confirm.click({ timeout: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 250, timeoutMs: 4000, contentTimeoutMs: 1200 });
+  }
+
+  mimeTalkSearchInput(): Locator {
+    const section = this.servicesDashboardSection();
+    return section
+      .getByPlaceholder(/search by mobile,\s*sip or package/i)
+      .or(section.getByPlaceholder(/search by mobile/i))
+      .first();
+  }
+
+  async searchMimeTalk(query: string): Promise<Buffer | undefined> {
+    const input = this.mimeTalkSearchInput();
+    await expect(input).toBeVisible({ timeout: 10000 });
+    await input.scrollIntoViewIfNeeded();
+    await input.click({ timeout: 5000 });
+    await input.fill('');
+    await input.fill(query);
+    await input.press('Enter').catch(() => undefined);
+    await this.waitForMimeTalkListFiltered();
+    return silentScreenshot(this.page);
+  }
 }
 
 export interface BulkOnboardUploadFeedback {
@@ -916,7 +1213,7 @@ function classifyFeedbackText(text: string): 'success' | 'failed' | null {
   if (/\b0\s+errors?\b/i.test(text)) return null;
   if (/without\s+errors?/i.test(text)) return null;
   if (/\b(error|errors|failed|failure|invalid|unable|unsuccessful|wrong|exception)\b/i.test(text)) return 'failed';
-  if (/\b(success|successful|completed|saved|uploaded)\b/i.test(text)) return 'success';
+  if (/\b(success|successful|completed|saved|uploaded|matched)\b/i.test(text)) return 'success';
   return null;
 }
 

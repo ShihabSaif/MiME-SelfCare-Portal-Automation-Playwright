@@ -17,6 +17,12 @@ test('navigate to Services section from dashboard', async ({ page }) => {
   let overall: 'passed' | 'failed' | 'incomplete' = 'incomplete';
   const username = process.env.MYPORTAL_USERNAME;
   const password = process.env.MYPORTAL_PASSWORD;
+  /** When set (e.g. SERVICES_ONLY_KOTHON=1), skip MiME Internet / other tabs — Kothon only. */
+  const kothonOnly = /^(1|true|yes)$/i.test(process.env.SERVICES_ONLY_KOTHON || '');
+  /** When set, skip Bulk Onboard / Recharge / Dropdown — only open Kothon + search. */
+  const kothonSearchOnly = /^(1|true|yes)$/i.test(process.env.SERVICES_KOTHON_SEARCH_ONLY || '');
+  /** When set, skip MiME Internet / other tabs — MiME Talk only. */
+  const mimeTalkOnly = /^(1|true|yes)$/i.test(process.env.SERVICES_ONLY_MIME_TALK || '');
 
   if (!username || !password) {
     throw new Error('Missing MYPORTAL_USERNAME or MYPORTAL_PASSWORD in environment variables.');
@@ -39,53 +45,60 @@ test('navigate to Services section from dashboard', async ({ page }) => {
     await servicesPage.expectServicesVisible();
     await report.addStep(page, 'Services section visible', 'success');
 
-    await servicesPage.openMimeInternetTab();
-    await report.addStep(page, 'MiME Internet tab active', 'success');
+    if (!kothonOnly && !mimeTalkOnly) {
+      await servicesPage.openMimeInternetTab();
+      await report.addStep(page, 'MiME Internet tab active', 'success');
 
-    await servicesPage.clickResendPasswordFirstRow();
-    const confirmResend1 = await servicesPage.expectConfirmResendModalVisible();
-    await report.addStep(page, 'Confirm Resend modal open (first time)', 'success');
-    await servicesPage.closeModalWithHeaderCross(confirmResend1);
-    await report.addStep(page, 'Confirm Resend modal closed via cross', 'success');
+      await servicesPage.clickResendPasswordFirstRow();
+      const confirmResend1 = await servicesPage.expectConfirmResendModalVisible();
+      await report.addStep(page, 'Confirm Resend modal open (first time)', 'success');
+      await servicesPage.closeModalWithHeaderCross(confirmResend1);
+      await report.addStep(page, 'Confirm Resend modal closed via cross', 'success');
 
-    await servicesPage.clickResendPasswordFirstRow();
-    const confirmResend2 = await servicesPage.expectConfirmResendModalVisible();
-    await report.addStep(page, 'Confirm Resend modal open (second time)', 'success');
-    await servicesPage.clickConfirmResendNo(confirmResend2);
-    await report.addStep(page, 'Confirm Resend modal closed via No', 'success');
+      await servicesPage.clickResendPasswordFirstRow();
+      const confirmResend2 = await servicesPage.expectConfirmResendModalVisible();
+      await report.addStep(page, 'Confirm Resend modal open (second time)', 'success');
+      await servicesPage.clickConfirmResendNo(confirmResend2);
+      await report.addStep(page, 'Confirm Resend modal closed via No', 'success');
 
-    await servicesPage.clickResendPasswordFirstRow();
-    const confirmResend3 = await servicesPage.expectConfirmResendModalVisible();
-    await report.addStep(page, 'Confirm Resend modal open (third time)', 'success');
-    await servicesPage.clickConfirmResendYes(confirmResend3);
-    await servicesPage.waitForPasswordResendLoaderGone();
-    await report.addStep(page, 'Password resent: loader cleared', 'success');
+      await servicesPage.clickResendPasswordFirstRow();
+      const confirmResend3 = await servicesPage.expectConfirmResendModalVisible();
+      await report.addStep(page, 'Confirm Resend modal open (third time)', 'success');
+      await servicesPage.clickConfirmResendYes(confirmResend3);
+      await servicesPage.waitForPasswordResendLoaderGone();
+      await report.addStep(page, 'Password resent: loader cleared', 'success');
 
-    await servicesPage.clickFirstRowInfoButton();
-    const infoModal = await servicesPage.expectTopModalVisible();
-    await report.addStep(page, 'Info modal open', 'success');
-    await servicesPage.closeModalWithHeaderCross(infoModal);
+      await servicesPage.clickFirstRowInfoButton();
+      const infoModal = await servicesPage.expectTopModalVisible();
+      await report.addStep(page, 'Info modal open', 'success');
+      await servicesPage.closeModalWithHeaderCross(infoModal);
 
-    await servicesPage.clickFirstRowGraphButton();
-    const graphModal = await servicesPage.expectGraphBandwidthModalVisible();
-    await report.addStep(page, 'Graph bandwidth modal open', 'success');
+      await servicesPage.clickFirstRowGraphButton();
+      const graphModal = await servicesPage.expectGraphBandwidthModalVisible();
+      await report.addStep(page, 'Graph bandwidth modal open', 'success');
 
-    await servicesPage.clickDownloadInGraphModal(graphModal);
-    await report.addStep(page, 'Graph modal after Download clicked', 'success');
+      await servicesPage.clickDownloadInGraphModal(graphModal);
+      await report.addStep(page, 'Graph modal after Download clicked', 'success');
 
-    await servicesPage.clickUploadInGraphModal(graphModal);
-    await report.addStep(page, 'Graph modal after Upload clicked', 'success');
+      await servicesPage.clickUploadInGraphModal(graphModal);
+      await report.addStep(page, 'Graph modal after Upload clicked', 'success');
 
-    await servicesPage.closeModalWithHeaderCross(graphModal);
-    await report.addStep(page, 'Graph bandwidth modal closed', 'success');
+      await servicesPage.closeModalWithHeaderCross(graphModal);
+      await report.addStep(page, 'Graph bandwidth modal closed', 'success');
+    }
 
-    const serviceTabs = ['MiME Bundle', 'MiME TV', 'Kothon', 'MiME Talk'];
+    const serviceTabs = mimeTalkOnly
+      ? ['MiME Talk']
+      : kothonOnly
+        ? ['Kothon']
+        : ['MiME Bundle', 'MiME TV', 'Kothon', 'MiME Talk'];
     for (const serviceTab of serviceTabs) {
       await servicesPage.openCategory(serviceTab);
       await servicesPage.expectCategoryActivated(serviceTab);
       await report.addStep(page, `${serviceTab} tab clicked and verified`, 'success');
 
       if (serviceTab === 'Kothon') {
+        if (!kothonSearchOnly) {
         await servicesPage.clickKothonBulkOnboard();
         const bulkOnboard1 = await servicesPage.expectBulkOnboardModalVisible();
         await report.addStep(page, 'Kothon: Bulk Onboard modal open (first time)', 'success');
@@ -466,6 +479,273 @@ test('navigate to Services section from dashboard', async ({ page }) => {
         await report.addStep(page, 'Kothon: Call History modal open', 'success');
         await servicesPage.ensureModalClosed(callModal);
         await report.addStep(page, 'Kothon: Call History modal closed', 'success');
+        } // end !kothonSearchOnly
+
+        // Search by mobile or SIP number (from .env KOTHON_SEARCH)
+        const kothonSearch = (process.env.KOTHON_SEARCH || '').trim();
+        if (!kothonSearch) {
+          throw new Error('Missing KOTHON_SEARCH in environment variables.');
+        }
+        const searchShot = await servicesPage.searchKothonByMobileOrSip(kothonSearch);
+        await report.addStepWithBuffer(
+          searchShot ?? null,
+          page,
+          `Kothon: search by mobile/SIP — ${kothonSearch}`,
+          'success',
+        );
+      }
+
+      if (serviceTab === 'MiME Talk') {
+        // 1) Search CDRs
+        await servicesPage.clickMimeTalkSearchCdrs();
+        let cdrModal = await servicesPage.expectSearchCdrsModalVisible();
+        await report.addStep(page, 'MiME Talk: Search CDRs modal open (1st)', 'success');
+        await servicesPage.closeModalWithHeaderCross(cdrModal);
+        await report.addStep(page, 'MiME Talk: Search CDRs modal closed via cross', 'success');
+
+        await servicesPage.clickMimeTalkSearchCdrs();
+        cdrModal = await servicesPage.expectSearchCdrsModalVisible();
+        await report.addStep(page, 'MiME Talk: Search CDRs modal open (2nd)', 'success');
+
+        const sipSelected = await servicesPage.selectSearchCdrsFirstSipOption(cdrModal);
+        await report.addStep(
+          page,
+          `MiME Talk: Search CDRs SIP selected — ${sipSelected}`,
+          'success',
+        );
+
+        await servicesPage.clickSearchCdrsClear(cdrModal);
+        await servicesPage.expectSearchCdrsSipCleared(cdrModal);
+        await report.addStep(page, 'MiME Talk: Search CDRs Clear reset SIP dropdown', 'success');
+
+        await servicesPage.selectSearchCdrsFirstSipOption(cdrModal);
+        await servicesPage.waitForToastsGone(1500);
+        await servicesPage.clickSearchCdrsSearch(cdrModal);
+        const cdrSearchFeedback = await servicesPage.waitForBulkOnboardUploadFeedback(cdrModal, {
+          settleAfterMs: 500,
+        });
+        await report.addStepWithBuffer(
+          cdrSearchFeedback.screenshot ?? null,
+          page,
+          `MiME Talk: Search CDRs Search — ${cdrSearchFeedback.message || cdrSearchFeedback.status}`,
+          cdrSearchFeedback.status,
+        );
+        if (cdrSearchFeedback.status === 'failed') {
+          logFlowFailure('Service', new Error(`Search CDRs: ${cdrSearchFeedback.message}`));
+          overall = 'failed';
+        }
+        await servicesPage.ensureModalClosed(cdrModal);
+        await report.addStep(page, 'MiME Talk: Search CDRs modal closed', 'success');
+
+        // 2) Bulk Recharge Upload (demo download → browse → upload → close)
+        await servicesPage.waitForToastsGone(2000);
+        await servicesPage.clickMimeTalkBulkRechargeUpload();
+        const talkRechargeModal = await servicesPage.expectBulkRechargeModalVisible();
+        await report.addStep(page, 'MiME Talk: Bulk Recharge Upload modal open', 'success');
+        const talkRechargeDir = path.join('test-results', 'downloads', 'mime-talk-recharge');
+        const talkRechargeDemo = await servicesPage.clickDownloadDemoFileAndSave(
+          talkRechargeModal,
+          talkRechargeDir,
+        );
+        await report.addStep(page, `MiME Talk: Bulk Recharge demo saved to ${talkRechargeDemo}`, 'success');
+        const talkRechargeBrowse = await servicesPage.chooseBulkOnboardExcelViaBrowse(
+          talkRechargeModal,
+          talkRechargeDemo,
+        );
+        await report.addStepWithBuffer(
+          talkRechargeBrowse ?? null,
+          page,
+          `MiME Talk: Bulk Recharge Browse — ${path.basename(talkRechargeDemo)}`,
+          'success',
+        );
+        const talkRechargeClick = await servicesPage.clickBulkOnboardModalUpload(talkRechargeModal);
+        await report.addStepWithBuffer(
+          talkRechargeClick ?? null,
+          page,
+          'MiME Talk: Bulk Recharge Upload button clicked',
+          'success',
+        );
+        const talkRechargeUpload = await servicesPage.waitForBulkOnboardUploadFeedback(
+          talkRechargeModal,
+          { settleAfterMs: 600 },
+        );
+        await report.addStepWithBuffer(
+          talkRechargeUpload.screenshot ?? null,
+          page,
+          `MiME Talk: Bulk Recharge Upload — ${talkRechargeUpload.message || talkRechargeUpload.status}`,
+          talkRechargeUpload.status,
+        );
+        if (talkRechargeUpload.status === 'failed') {
+          logFlowFailure(
+            'Service',
+            new Error(`MiME Talk Bulk Recharge: ${talkRechargeUpload.message}`),
+          );
+          overall = 'failed';
+        } else {
+          // Matched list → Delete first row → Next → Bulk Recharge confirm
+          await servicesPage.expectMimeTalkBulkMatchedRowCount(talkRechargeModal, 3);
+          await servicesPage.deleteFirstMimeTalkBulkMatchedRow(talkRechargeModal);
+          await servicesPage.expectMimeTalkBulkMatchedRowCount(talkRechargeModal, 2);
+          await report.addStep(
+            page,
+            'MiME Talk: Bulk Recharge first row deleted — 2 rows remain',
+            'success',
+          );
+
+          await servicesPage.clickMimeTalkBulkSelectionNext(talkRechargeModal);
+          const confirmModal = await servicesPage.expectMimeTalkBulkRechargeConfirmModal();
+          await report.addStep(page, 'MiME Talk: Bulk Recharge confirm modal open', 'success');
+
+          let amountShot = await servicesPage.selectMimeTalkRechargeAmount(confirmModal, 'Limit');
+          await report.addStepWithBuffer(
+            amountShot ?? null,
+            page,
+            'MiME Talk: Recharge Amount — Limit',
+            'success',
+          );
+          amountShot = await servicesPage.selectMimeTalkRechargeAmount(
+            confirmModal,
+            'Consumed Amount',
+          );
+          await report.addStepWithBuffer(
+            amountShot ?? null,
+            page,
+            'MiME Talk: Recharge Amount — Consumed Amount',
+            'success',
+          );
+
+          await servicesPage.clickMimeTalkConfirmRecharge(confirmModal);
+          const confirmFeedback = await servicesPage.waitForBulkOnboardUploadFeedback(confirmModal, {
+            settleAfterMs: 600,
+          });
+          await report.addStepWithBuffer(
+            confirmFeedback.screenshot ?? null,
+            page,
+            `MiME Talk: Confirm Recharge — ${confirmFeedback.message || confirmFeedback.status}`,
+            confirmFeedback.status,
+          );
+          if (confirmFeedback.status === 'failed') {
+            logFlowFailure(
+              'Service',
+              new Error(`MiME Talk Confirm Recharge: ${confirmFeedback.message}`),
+            );
+            overall = 'failed';
+          }
+          await servicesPage.ensureModalClosed(confirmModal);
+          await report.addStep(page, 'MiME Talk: Bulk Recharge confirm modal closed', 'success');
+        }
+        if (await talkRechargeModal.isVisible().catch(() => false)) {
+          await servicesPage.ensureModalClosed(talkRechargeModal);
+          await report.addStep(page, 'MiME Talk: Bulk Recharge Upload modal closed', 'success');
+        }
+
+        // 3) Bulk Set Limit Upload
+        await servicesPage.waitForToastsGone(2000);
+        await servicesPage.clickMimeTalkBulkSetLimitUpload();
+        const talkLimitModal = await servicesPage.expectBulkSetLimitModalVisible();
+        await report.addStep(page, 'MiME Talk: Bulk Set Limit Upload modal open', 'success');
+        const talkLimitDir = path.join('test-results', 'downloads', 'mime-talk-set-limit');
+        const talkLimitDemo = await servicesPage.clickDownloadDemoFileAndSave(
+          talkLimitModal,
+          talkLimitDir,
+        );
+        await report.addStep(page, `MiME Talk: Bulk Set Limit demo saved to ${talkLimitDemo}`, 'success');
+        const talkLimitBrowse = await servicesPage.chooseBulkOnboardExcelViaBrowse(
+          talkLimitModal,
+          talkLimitDemo,
+        );
+        await report.addStepWithBuffer(
+          talkLimitBrowse ?? null,
+          page,
+          `MiME Talk: Bulk Set Limit Browse — ${path.basename(talkLimitDemo)}`,
+          'success',
+        );
+        const talkLimitClick = await servicesPage.clickBulkOnboardModalUpload(talkLimitModal);
+        await report.addStepWithBuffer(
+          talkLimitClick ?? null,
+          page,
+          'MiME Talk: Bulk Set Limit Upload button clicked',
+          'success',
+        );
+        const talkLimitUpload = await servicesPage.waitForBulkOnboardUploadFeedback(talkLimitModal, {
+          settleAfterMs: 600,
+        });
+        await report.addStepWithBuffer(
+          talkLimitUpload.screenshot ?? null,
+          page,
+          `MiME Talk: Bulk Set Limit Upload — ${talkLimitUpload.message || talkLimitUpload.status}`,
+          talkLimitUpload.status,
+        );
+        if (talkLimitUpload.status === 'failed') {
+          logFlowFailure(
+            'Service',
+            new Error(`MiME Talk Bulk Set Limit: ${talkLimitUpload.message}`),
+          );
+          overall = 'failed';
+        }
+        await servicesPage.ensureModalClosed(talkLimitModal);
+        await report.addStep(page, 'MiME Talk: Bulk Set Limit Upload modal closed', 'success');
+
+        // 4) Limit Status / Block Status filters
+        await servicesPage.waitForToastsGone(2000);
+        const limitStatus = servicesPage.mimeTalkLimitStatusSelect();
+        let filterShot = await servicesPage.selectMimeTalkFilterOption(limitStatus, 'Limit Set');
+        await report.addStepWithBuffer(
+          filterShot ?? null,
+          page,
+          'MiME Talk: filter Limit Status — Limit Set',
+          'success',
+        );
+        filterShot = await servicesPage.selectMimeTalkFilterOption(limitStatus, 'Limit Not Set');
+        await report.addStepWithBuffer(
+          filterShot ?? null,
+          page,
+          'MiME Talk: filter Limit Status — Limit Not Set',
+          'success',
+        );
+        filterShot = await servicesPage.selectMimeTalkFilterOption(limitStatus, 'Select Limit Status');
+        await report.addStepWithBuffer(
+          filterShot ?? null,
+          page,
+          'MiME Talk: filter Limit Status — reset default',
+          'success',
+        );
+
+        const blockStatus = servicesPage.mimeTalkBlockStatusSelect();
+        filterShot = await servicesPage.selectMimeTalkFilterOption(blockStatus, 'Active');
+        await report.addStepWithBuffer(
+          filterShot ?? null,
+          page,
+          'MiME Talk: filter Block Status — Active',
+          'success',
+        );
+        filterShot = await servicesPage.selectMimeTalkFilterOption(blockStatus, 'Inactive');
+        await report.addStepWithBuffer(
+          filterShot ?? null,
+          page,
+          'MiME Talk: filter Block Status — Inactive',
+          'success',
+        );
+        filterShot = await servicesPage.selectMimeTalkFilterOption(blockStatus, 'Select Block Status');
+        await report.addStepWithBuffer(
+          filterShot ?? null,
+          page,
+          'MiME Talk: filter Block Status — reset default',
+          'success',
+        );
+
+        // 5) Search by mobile / SIP / package
+        const mimeTalkSearch = (process.env.MIME_TALK_SEARCH || '').trim();
+        if (!mimeTalkSearch) {
+          throw new Error('Missing MIME_TALK_SEARCH in environment variables.');
+        }
+        const talkSearchShot = await servicesPage.searchMimeTalk(mimeTalkSearch);
+        await report.addStepWithBuffer(
+          talkSearchShot ?? null,
+          page,
+          `MiME Talk: search by mobile/SIP/package — ${mimeTalkSearch}`,
+          'success',
+        );
       }
     }
 

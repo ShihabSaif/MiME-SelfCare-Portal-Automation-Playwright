@@ -15,7 +15,9 @@
     "test:my-profile": "playwright test tests/64-my-profile.spec.ts -c playwright.isolated.config.ts --project=my-profile-only --workers=1 --headed",
     "test:my-profile-v2": "playwright test tests/65-my-profile-v2.spec.ts -c playwright.isolated.config.ts --project=my-profile-v2-only --workers=1 --headed",
     "test:my-profile-v2:with-login": "playwright test tests/65-my-profile-v2.spec.ts --project=my-profile-v2 --workers=1 --headed",
-    "test:wallet-transfer": "playwright test tests/60-wallet-transfer.spec.ts -c playwright.isolated.config.ts --project=wallet-transfer-only --workers=1 --headed"
+    "test:wallet-transfer": "playwright test tests/60-wallet-transfer.spec.ts -c playwright.isolated.config.ts --project=wallet-transfer-only --workers=1 --headed",
+    "test:kothon": "node utils/run-kothon.js",
+    "test:mime-talk": "node utils/run-mime-talk.js"
   },
   "keywords": [],
   "author": "",
