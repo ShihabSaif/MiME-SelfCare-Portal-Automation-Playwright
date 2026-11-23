@@ -1,4 +1,5 @@
-import { test } from '../fixtures/shared-browser';
+import { test } from '@playwright/test';
+import { MyPortalLoginPage } from '../pages/myportal-login.page';
 import { MyProfilePage } from '../pages/my-profile.page';
 import { logFlowFailure } from '../utils/flow-test';
 import { HtmlStepReport } from '../utils/html-step-report';
@@ -8,11 +9,23 @@ test('open My Profile section', async ({ page }) => {
   test.setTimeout(180000);
 
   const report = new HtmlStepReport('My Profile');
+  const loginPage = new MyPortalLoginPage(page);
   const myProfilePage = new MyProfilePage(page);
+  const username = process.env.MYPORTAL_USERNAME;
+  const password = process.env.MYPORTAL_PASSWORD;
   let overall: 'passed' | 'failed' | 'incomplete' = 'incomplete';
 
+  if (!username || !password) {
+    throw new Error('Missing MYPORTAL_USERNAME or MYPORTAL_PASSWORD in environment variables.');
+  }
+
   try {
-    // Continue from current page — no dashboard reset.
+    await page.goto(process.env.MYPORTAL_URL || 'https://mctest-myportal.mimebd.com/', {
+      waitUntil: 'domcontentloaded',
+    });
+    await loginPage.loginIfNeeded(username, password);
+    await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+
     await myProfilePage.openMyProfile();
     await report.addStep(page, 'My Profile tab clicked');
     await myProfilePage.expectMyProfileVisible();

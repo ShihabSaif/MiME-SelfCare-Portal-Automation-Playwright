@@ -1,4 +1,5 @@
-import { test } from '../fixtures/shared-browser';
+import { test } from '@playwright/test';
+import { MyPortalLoginPage } from '../pages/myportal-login.page';
 import { ComplainsPage } from '../pages/complains.page';
 import { logFlowFailure } from '../utils/flow-test';
 import { HtmlStepReport } from '../utils/html-step-report';
@@ -8,11 +9,23 @@ test('open Complains section', async ({ page }) => {
   test.setTimeout(90000);
 
   const report = new HtmlStepReport('Complains');
+  const loginPage = new MyPortalLoginPage(page);
   const complainsPage = new ComplainsPage(page);
+  const username = process.env.MYPORTAL_USERNAME;
+  const password = process.env.MYPORTAL_PASSWORD;
   let overall: 'passed' | 'failed' | 'incomplete' = 'incomplete';
 
+  if (!username || !password) {
+    throw new Error('Missing MYPORTAL_USERNAME or MYPORTAL_PASSWORD in environment variables.');
+  }
+
   try {
-    // Continue from current page — no dashboard reset.
+    await page.goto(process.env.MYPORTAL_URL || 'https://mctest-myportal.mimebd.com/', {
+      waitUntil: 'domcontentloaded',
+    });
+    await loginPage.loginIfNeeded(username, password);
+    await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+
     const complainsTabOutcome = await complainsPage.openComplains();
     await report.recordToastFeedback(page, 'Complains tab clicked', complainsTabOutcome, {
       defaultForNone: 'success',

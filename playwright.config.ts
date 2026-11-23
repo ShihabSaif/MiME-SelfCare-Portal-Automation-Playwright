@@ -1,12 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import dotenv from 'dotenv';
 
-/**
- * Read environment variables from file.
- * https://github.com/motdotla/dotenv
- */
-// import path from 'path';
-// dotenv.config({ path: path.resolve(__dirname, '.env') });
 dotenv.config();
 
 const authFile = 'playwright/.auth/user.json';
@@ -18,32 +12,25 @@ const desktopChrome = { ...devices['Desktop Chrome'] };
 export default defineConfig({
   testDir: './tests',
   globalTeardown: require.resolve('./utils/global-teardown'),
-  maxFailures: 1,
-  /* Serial flow: login → services → recharge → … → my-profile */
+  /* Continue remaining sections after a failure (screenshot + mark failed in flow report). */
+  maxFailures: 0,
   fullyParallel: false,
-  /* Fail the build on CI if you accidentally left test.only in the source code. */
   forbidOnly: !!process.env.CI,
-  /* Retry on CI only */
   retries: process.env.CI ? 2 : 0,
-  /* Opt out of parallel tests on CI. */
   workers: 1,
-  /* Reporter to use. See https://playwright.dev/docs/test-reporters */
   reporter: [['html', { open: 'never' }]],
-  /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
-    /* Base URL to use in actions like `await page.goto('')`. */
-    // baseURL: 'http://localhost:3000',
-
-    /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
     screenshot: 'off',
     headless: false,
+    /* Fail soft steps quickly instead of retrying clicks until the full test timeout. */
+    actionTimeout: 20000,
+    navigationTimeout: 30000,
   },
 
   /*
-   * Full-suite order: projects are listed in run order; workers=1 runs them serially.
-   * Each section depends only on login so filtering one spec file does not pull the
-   * entire chain (Playwright always runs project dependencies).
+   * Full-suite order. Each project opens its own Chrome window.
+   * Failures are recorded in the flow report; suite continues to the next project.
    */
   projects: [
     {
@@ -69,42 +56,41 @@ export default defineConfig({
       use: { ...desktopChrome, storageState: authFile },
       dependencies: ['login'],
     },
-    /*
-     * One Chrome window from wallet-transfer onward: shared worker context,
-     * specs run serially in this fixed order (one project = one browser).
-     */
     {
-      name: 'from-wallet-transfer',
-      testMatch: /6[0-5]-.*\.spec\.ts/,
+      name: 'wallet-transfer',
+      testMatch: /60-wallet-transfer\.spec\.ts/,
       use: { ...desktopChrome, storageState: authFile },
       dependencies: ['login'],
     },
-
-    /* Test against mobile viewports. */
-    // {
-    //   name: 'Mobile Chrome',
-    //   use: { ...devices['Pixel 5'] },
-    // },
-    // {
-    //   name: 'Mobile Safari',
-    //   use: { ...devices['iPhone 12'] },
-    // },
-
-    /* Test against branded browsers. */
-    // {
-    //   name: 'Microsoft Edge',
-    //   use: { ...devices['Desktop Edge'], channel: 'msedge' },
-    // },
-    // {
-    //   name: 'Google Chrome',
-    //   use: { ...devices['Desktop Chrome'], channel: 'chrome' },
-    // },
+    {
+      name: 'wallet-history',
+      testMatch: /61-wallet-history\.spec\.ts/,
+      use: { ...desktopChrome, storageState: authFile },
+      dependencies: ['login'],
+    },
+    {
+      name: 'inventory',
+      testMatch: /62-inventory\.spec\.ts/,
+      use: { ...desktopChrome, storageState: authFile },
+      dependencies: ['login'],
+    },
+    {
+      name: 'complains',
+      testMatch: /63-complains\.spec\.ts/,
+      use: { ...desktopChrome, storageState: authFile },
+      dependencies: ['login'],
+    },
+    {
+      name: 'my-profile',
+      testMatch: /64-my-profile\.spec\.ts/,
+      use: { ...desktopChrome, storageState: authFile },
+      dependencies: ['login'],
+    },
+    {
+      name: 'my-profile-v2',
+      testMatch: /65-my-profile-v2\.spec\.ts/,
+      use: { ...desktopChrome, storageState: authFile },
+      dependencies: ['login'],
+    },
   ],
-
-  /* Run your local dev server before starting the tests */
-  // webServer: {
-  //   command: 'npm run start',
-  //   url: 'http://localhost:3000',
-  //   reuseExistingServer: !process.env.CI,
-  // },
 });

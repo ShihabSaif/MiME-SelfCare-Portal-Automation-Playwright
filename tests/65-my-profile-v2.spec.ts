@@ -1,17 +1,30 @@
-import { test } from '../fixtures/shared-browser';
+import { test } from '@playwright/test';
+import { MyPortalLoginPage } from '../pages/myportal-login.page';
 import { MyProfileV2Page } from '../pages/my-profile-v2.page';
 import { logFlowFailure } from '../utils/flow-test';
 import { HtmlStepReport } from '../utils/html-step-report';
 
 test('navbar profile menu — My Profile and Change Password', async ({ page }) => {
-  test.setTimeout(120000);
+  test.setTimeout(60000);
 
   const report = new HtmlStepReport('My Profile V2');
+  const loginPage = new MyPortalLoginPage(page);
   const profileV2 = new MyProfileV2Page(page);
+  const username = process.env.MYPORTAL_USERNAME;
+  const password = process.env.MYPORTAL_PASSWORD;
   let overall: 'passed' | 'failed' | 'incomplete' = 'incomplete';
 
+  if (!username || !password) {
+    throw new Error('Missing MYPORTAL_USERNAME or MYPORTAL_PASSWORD in environment variables.');
+  }
+
   try {
-    // Continue from current page — no dashboard reset.
+    await page.goto(process.env.MYPORTAL_URL || 'https://mctest-myportal.mimebd.com/', {
+      waitUntil: 'domcontentloaded',
+    });
+    await loginPage.loginIfNeeded(username, password);
+    await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+
     await profileV2.openUserDropdown();
     await profileV2.expectUserDropdownWithThreeOptions();
     await report.addStepWithBuffer(

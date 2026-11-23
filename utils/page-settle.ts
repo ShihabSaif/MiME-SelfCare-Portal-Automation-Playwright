@@ -18,10 +18,12 @@ export interface PageSettleOptions {
 }
 
 const LOADER_SELECTORS = [
+  '.custom-image-loader',
   '.spinner-border',
   '.spinner-grow',
   '.vld-overlay',
   '[class*="loading-overlay"]',
+  '[class*="page-loader"]',
   '.pace-active',
 ];
 
@@ -72,14 +74,19 @@ export async function waitForPageSettled(page: Page, options: PageSettleOptions 
       .catch(() => undefined);
   }
 
+  await waitForOverlaysGone(page, timeoutMs);
+
+  await page.waitForTimeout(settleMs);
+}
+
+/** Wait until known full-page loaders/overlays stop intercepting clicks. */
+export async function waitForOverlaysGone(page: Page, timeoutMs = 15000): Promise<void> {
   for (const selector of LOADER_SELECTORS) {
     const loader = page.locator(selector).first();
     if (await loader.isVisible().catch(() => false)) {
-      await loader.waitFor({ state: 'hidden', timeout: contentTimeoutMs }).catch(() => undefined);
+      await loader.waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => undefined);
     }
   }
-
-  await page.waitForTimeout(settleMs);
 }
 
 /** Wait for the page to settle, then capture a silent screenshot. */

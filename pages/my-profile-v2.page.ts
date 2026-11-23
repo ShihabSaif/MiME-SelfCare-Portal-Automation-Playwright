@@ -1,5 +1,9 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { screenshotAfterSettle, waitForPageSettled } from '../utils/page-settle';
+import {
+  screenshotAfterSettle,
+  waitForOverlaysGone,
+  waitForPageSettled,
+} from '../utils/page-settle';
 
 export class MyProfileV2Page {
   constructor(private readonly page: Page) {}
@@ -23,10 +27,12 @@ export class MyProfileV2Page {
 
   /** Clicks the top-right avatar and waits for the dropdown (3 options). */
   async openUserDropdown(): Promise<void> {
+    await waitForPageSettled(this.page, { settleMs: 200, timeoutMs: 15000 });
+    await waitForOverlaysGone(this.page, 15000);
     const toggle = this.avatarToggle();
     await toggle.waitFor({ state: 'visible', timeout: 15000 });
     await toggle.scrollIntoViewIfNeeded();
-    await toggle.click();
+    await toggle.click({ timeout: 15000 });
     await expect(this.userDropdownMenu()).toBeVisible({ timeout: 10000 });
     await this.page.waitForTimeout(this.settleMs);
   }
@@ -41,7 +47,7 @@ export class MyProfileV2Page {
       .locator('a.dropdown-item')
       .filter({ hasText: /^my profile$/i })
       .first()
-      .click();
+      .click({ timeout: 15000 });
     await waitForPageSettled(this.page);
   }
 
@@ -50,7 +56,7 @@ export class MyProfileV2Page {
       .locator('a.dropdown-item')
       .filter({ hasText: /^change password$/i })
       .first()
-      .click();
+      .click({ timeout: 15000 });
     await waitForPageSettled(this.page);
   }
 

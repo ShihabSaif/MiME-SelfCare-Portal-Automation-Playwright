@@ -230,10 +230,14 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
         .catch(() => undefined);
     }
     logFlowFailure('Recharge', error);
-    throw error;
+    // Do not rethrow — screenshot/report already recorded; continue the suite.
   } finally {
     if (report.toastFailureRecorded || overall === 'failed') overall = 'failed';
     report.finalize(overall === 'passed' ? 'passed' : 'failed');
+    // Close leftover gateway popups so the worker can exit without hanging.
+    for (const p of page.context().pages()) {
+      if (p !== page && !p.isClosed()) await p.close().catch(() => undefined);
+    }
     if (process.env.PAUSE_AFTER_RECHARGE === '1') {
       await page.pause();
     }

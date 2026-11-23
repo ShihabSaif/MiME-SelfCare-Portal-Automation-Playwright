@@ -24,6 +24,8 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'off',
     headless: false,
+    actionTimeout: 20000,
+    navigationTimeout: 30000,
   },
   projects: [
     {
