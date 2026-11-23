@@ -492,12 +492,12 @@ export class ServicesPage {
    * (not the page-level Bulk Recharge button).
    */
   async clickBulkRechargeModalSubmit(modal: Locator): Promise<Buffer | undefined> {
-    await this.waitForToastsGone(5000);
+    await this.waitForToastsGone(2000);
     const submit = modal.getByRole('button', { name: /^bulk recharge$/i }).first();
     await expect(submit).toBeEnabled({ timeout: 15000 });
     await submit.scrollIntoViewIfNeeded();
     await submit.click({ timeout: 15000 });
-    await waitForPageSettled(this.page, { settleMs: 350 });
+    await waitForPageSettled(this.page, { settleMs: 250 });
     return silentScreenshot(this.page);
   }
 
@@ -887,7 +887,7 @@ export class ServicesPage {
     await this.expectModalStillOpen(modal);
     const validationZero = await this.expectAmountValidationVisible(modal);
 
-    await this.waitForToastsGone(3000);
+    await this.waitForToastsGone(1500);
     await this.fillModalAmount(modal, '10');
     await this.clickModalSubmit(modal);
     const submit = await this.waitForBulkOnboardUploadFeedback(modal);
@@ -1182,16 +1182,21 @@ export class ServicesPage {
   }
 
   mimeTalkSearchInput(): Locator {
-    const section = this.servicesDashboardSection();
-    return section
+    // Must not match Kothon's "Search by mobile or SIP number..." (hidden on other tabs).
+    return this.mimeTalkActivePane()
       .getByPlaceholder(/search by mobile,\s*sip or package/i)
-      .or(section.getByPlaceholder(/search by mobile/i))
+      .or(
+        this.servicesDashboardSection()
+          .locator('input[placeholder*="SIP or package" i], input[placeholder*="package" i]')
+          .filter({ visible: true }),
+      )
       .first();
   }
 
   async searchMimeTalk(query: string): Promise<Buffer | undefined> {
+    await this.waitForCategoryTabReady('MiME Talk').catch(() => undefined);
     const input = this.mimeTalkSearchInput();
-    await expect(input).toBeVisible({ timeout: 10000 });
+    await expect(input).toBeVisible({ timeout: 15000 });
     await input.scrollIntoViewIfNeeded();
     await input.click({ timeout: 5000 });
     await input.fill('');

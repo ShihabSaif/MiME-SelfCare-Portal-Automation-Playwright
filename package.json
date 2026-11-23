@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test:flow": "playwright test --workers=1 --headed",
+    "test:flow": "node utils/run-full-flow.js",
     "test:flow:report": "node utils/run-and-open-chrome-report.js npx playwright test --workers=1 --headed",
     "test:login": "playwright test tests/myportal-login.spec.ts --project=login",
     "test:login:report": "node utils/run-and-open-chrome-report.js npx playwright test tests/myportal-login.spec.ts --project=login --workers=1 --headed",

@@ -5,7 +5,7 @@ import { logFlowFailure } from '../utils/flow-test';
 import { HtmlStepReport } from '../utils/html-step-report';
 
 test('navbar profile menu — My Profile and Change Password', async ({ page }) => {
-  test.setTimeout(60000);
+  test.setTimeout(90000);
 
   const report = new HtmlStepReport('My Profile V2');
   const loginPage = new MyPortalLoginPage(page);

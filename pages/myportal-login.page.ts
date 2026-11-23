@@ -110,10 +110,22 @@ export class MyPortalLoginPage {
   async loginIfNeeded(username: string, password: string): Promise<void> {
     await this.page.waitForLoadState('domcontentloaded').catch(() => undefined);
 
+    // Stale storageState often lands on /login a beat late — wait for login OR app chrome.
+    await Promise.race([
+      this.page
+        .getByRole('button', { name: /sign in|log ?in/i })
+        .first()
+        .waitFor({ state: 'visible', timeout: 6000 }),
+      this.page
+        .locator('a.dropdown-user-link, nav.header-navbar, a:has-text("Services")')
+        .first()
+        .waitFor({ state: 'visible', timeout: 6000 }),
+    ]).catch(() => undefined);
+
     const onLoginUrl = /\/login/i.test(this.page.url());
     const usernamePromptVisible = await this.page
       .getByLabel(/username|user id|email/i)
-      .or(this.page.getByPlaceholder(/username|user id|email/i))
+      .or(this.page.getByPlaceholder(/username|user id|email|enter your username/i))
       .first()
       .isVisible()
       .catch(() => false);

@@ -318,7 +318,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
         }
 
         // ── Kothon row Dropdown actions (first list row) ───────────────────
-        await servicesPage.waitForToastsGone(2000);
+        await servicesPage.waitForToastsGone(1500);
 
         // 1) Recharge → Transfer Balance
         const rechargeMenuShot = await servicesPage.openKothonRowDropdownAndClick('Recharge');
@@ -538,7 +538,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
         await report.addStep(page, 'MiME Talk: Search CDRs modal closed', 'success');
 
         // 2) Bulk Recharge Upload (demo download → browse → upload → close)
-        await servicesPage.waitForToastsGone(2000);
+        await servicesPage.waitForToastsGone(1500);
         await servicesPage.clickMimeTalkBulkRechargeUpload();
         const talkRechargeModal = await servicesPage.expectBulkRechargeModalVisible();
         await report.addStep(page, 'MiME Talk: Bulk Recharge Upload modal open', 'success');
@@ -640,7 +640,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
         }
 
         // 3) Bulk Set Limit Upload
-        await servicesPage.waitForToastsGone(2000);
+        await servicesPage.waitForToastsGone(1500);
         await servicesPage.clickMimeTalkBulkSetLimitUpload();
         const talkLimitModal = await servicesPage.expectBulkSetLimitModalVisible();
         await report.addStep(page, 'MiME Talk: Bulk Set Limit Upload modal open', 'success');
@@ -687,7 +687,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
         await report.addStep(page, 'MiME Talk: Bulk Set Limit Upload modal closed', 'success');
 
         // 4) Limit Status / Block Status filters
-        await servicesPage.waitForToastsGone(2000);
+        await servicesPage.waitForToastsGone(1500);
         const limitStatus = servicesPage.mimeTalkLimitStatusSelect();
         let filterShot = await servicesPage.selectMimeTalkFilterOption(limitStatus, 'Limit Set');
         await report.addStepWithBuffer(
