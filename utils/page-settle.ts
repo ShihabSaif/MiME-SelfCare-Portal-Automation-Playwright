@@ -48,9 +48,9 @@ async function isLoginLikePage(page: Page): Promise<boolean> {
  * Uses domcontentloaded + visible content + hidden loaders — not networkidle (too slow).
  */
 export async function waitForPageSettled(page: Page, options: PageSettleOptions = {}): Promise<void> {
-  const settleMs = options.settleMs ?? 450;
-  const timeoutMs = options.timeoutMs ?? 10000;
-  const contentTimeoutMs = options.contentTimeoutMs ?? 2500;
+  const settleMs = options.settleMs ?? 250;
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const contentTimeoutMs = options.contentTimeoutMs ?? 2000;
   const requireAppCard =
     options.requireAppCard ?? !(await isLoginLikePage(page));
 

@@ -129,7 +129,10 @@ test('navigate to Services section from dashboard', async ({ page }) => {
           'success',
         );
 
-        const uploadFeedback = await servicesPage.waitForBulkOnboardUploadFeedback(bulkOnboard3);
+        // Longer settle: Chrome download bar from sample file can cover the toast briefly.
+        const uploadFeedback = await servicesPage.waitForBulkOnboardUploadFeedback(bulkOnboard3, {
+          settleAfterMs: 3000,
+        });
         await report.addStepWithBuffer(
           uploadFeedback.screenshot ?? null,
           page,
@@ -302,8 +305,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
         }
 
         // ── Kothon row Dropdown actions (first list row) ───────────────────
-        await servicesPage.waitForToastsGone(5000);
-        await waitForPageSettled(page, { settleMs: 400 }).catch(() => undefined);
+        await servicesPage.waitForToastsGone(2000);
 
         // 1) Recharge → Transfer Balance
         const rechargeMenuShot = await servicesPage.openKothonRowDropdownAndClick('Recharge');
@@ -343,7 +345,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
           'success',
         );
 
-        await servicesPage.waitForToastsGone(3000);
+        await servicesPage.waitForToastsGone(1500);
         await servicesPage.fillModalAmount(transferModal, '10');
         await servicesPage.clickModalSubmit(transferModal);
         const rechargeSubmit = await servicesPage.waitForBulkOnboardUploadFeedback(transferModal);
@@ -368,7 +370,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
           'Kothon: row Dropdown options open (before Balance)',
           'success',
         );
-        await waitForPageSettled(page, { settleMs: 600 });
+        await waitForPageSettled(page, { settleMs: 250, timeoutMs: 4000, contentTimeoutMs: 1500 });
         await report.addStep(page, 'Kothon: Balance option clicked — list refreshed', 'success');
 
         // 3) Set Limit — same amount validation flow as Recharge
@@ -409,7 +411,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
           'success',
         );
 
-        await servicesPage.waitForToastsGone(3000);
+        await servicesPage.waitForToastsGone(1500);
         await servicesPage.fillModalAmount(setLimitModal, '10');
         await servicesPage.clickModalSubmit(setLimitModal);
         const limitSubmit = await servicesPage.waitForBulkOnboardUploadFeedback(setLimitModal);

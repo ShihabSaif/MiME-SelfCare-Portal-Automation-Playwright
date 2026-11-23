@@ -152,7 +152,7 @@ export class HtmlStepReport {
     }
 
     if (feedback.status === 'success' || feedback.status === 'failed') {
-      await waitForToastsGone(page, 3_000);
+      await waitForToastsGone(page, 1_500);
     }
   }
 
@@ -174,7 +174,8 @@ export class HtmlStepReport {
     if (screenshotBuffer) {
       fs.writeFileSync(imagePath, screenshotBuffer);
     } else {
-      await waitForPageSettled(page);
+      // Short settle only — callers already waited for page/modal readiness.
+      await waitForPageSettled(page, { settleMs: 150, timeoutMs: 4000, contentTimeoutMs: 1200 });
       const buf = await silentScreenshot(page);
       if (buf) fs.writeFileSync(imagePath, buf);
     }

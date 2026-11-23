@@ -13,12 +13,17 @@ export class ServicesPage {
   private readonly settleMs = 600;
 
   private async firstVisible(locators: Locator[]): Promise<Locator> {
+    // Quick pass: return the first already-visible candidate (no long waits).
     for (const locator of locators) {
       const first = locator.first();
       if (await first.isVisible().catch(() => false)) {
         return first;
       }
-      await first.waitFor({ state: 'visible', timeout: 15000 }).catch(() => undefined);
+    }
+    // Short probe only — avoid burning 15s per fallback selector.
+    for (const locator of locators) {
+      const first = locator.first();
+      await first.waitFor({ state: 'visible', timeout: 1500 }).catch(() => undefined);
       if (await first.isVisible().catch(() => false)) {
         return first;
       }
@@ -66,15 +71,21 @@ export class ServicesPage {
   }
 
   /**
-   * After a service-category tab click: wait for the cube loader to finish and
-   * for table / empty-state content so report screenshots are not mid-load.
+   * After a service-category tab click: wait for content (and cube loader if it
+   * actually appears). Avoids a fixed multi-second "wait for loader to show"
+   * when fast tabs never show one.
    */
   async waitForCategoryTabReady(categoryName: string): Promise<void> {
-    const loader = this.page.locator('.custom-image-loader, [class*="page-loader"]').first();
-    // Loader often appears slightly after the click — wait for it, then for it to clear.
-    await loader.waitFor({ state: 'visible', timeout: 2500 }).catch(() => undefined);
-    await loader.waitFor({ state: 'hidden', timeout: 20000 }).catch(() => undefined);
-    await waitForOverlaysGone(this.page, 15000);
+    const loader = this.page.locator('.custom-image-loader').first();
+    // Brief window only — if no loader in 400ms, content is likely already painting.
+    const loaderShown = await loader
+      .waitFor({ state: 'visible', timeout: 400 })
+      .then(() => true)
+      .catch(() => false);
+    if (loaderShown) {
+      await loader.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => undefined);
+    }
+    await waitForOverlaysGone(this.page, 8000);
 
     const pane = this.servicesDashboardSection()
       .locator('.tab-pane.active, [role="tabpanel"]:not([hidden])')
@@ -83,17 +94,17 @@ export class ServicesPage {
     const emptyState = this.page
       .getByText(new RegExp(`no\\s+.*${escapeRegex(categoryName)}.*found|no\\s+.+\\s+service[s]?\\s+found`, 'i'))
       .first();
-    const summaryBtn = pane.getByRole('button', { name: /download summary excel/i }).first();
+    const summaryBtn = pane
+      .getByRole('button', { name: /download summary excel|bulk onboard|bulk recharge/i })
+      .first();
 
     await Promise.race([
-      table.waitFor({ state: 'visible', timeout: 15000 }),
-      emptyState.waitFor({ state: 'visible', timeout: 15000 }),
-      summaryBtn.waitFor({ state: 'visible', timeout: 15000 }),
+      table.waitFor({ state: 'visible', timeout: 10000 }),
+      emptyState.waitFor({ state: 'visible', timeout: 10000 }),
+      summaryBtn.waitFor({ state: 'visible', timeout: 10000 }),
     ]).catch(() => undefined);
 
-    // Confirm loader stayed gone (late overlays).
-    await loader.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
-    await waitForPageSettled(this.page, { settleMs: 500, timeoutMs: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 200, timeoutMs: 5000, contentTimeoutMs: 1500 });
   }
 
   async expectCategoryActivated(categoryName: string): Promise<void> {
@@ -110,9 +121,7 @@ export class ServicesPage {
     if (!(await activatedMarker.first().isVisible().catch(() => false))) {
       await expect(this.page.locator('body')).toContainText(label, { timeout: 10000 });
     }
-
-    // Ensure content finished loading before any screenshot of this tab.
-    await this.waitForCategoryTabReady(categoryName);
+    // openCategory already waited for tab content — do not wait again here.
   }
 
   /** Services dashboard card (MiME Internet tab content). */
@@ -440,13 +449,21 @@ export class ServicesPage {
   }
 
   /** Wait until Bootstrap-Vue / alert toasts are gone so the next step gets a fresh toast. */
-  async waitForToastsGone(timeoutMs = 8000): Promise<void> {
+  async waitForToastsGone(timeoutMs = 3000): Promise<void> {
     const toast = this.page.locator(
-      '#b-toaster-top-right .toast, .alert-success[role="alert"], .alert-danger[role="alert"]',
+      '#b-toaster-top-right .toast.show, #b-toaster-top-right .toast, .alert-success[role="alert"], .alert-danger[role="alert"]',
     );
+    const visible = await toast.first().isVisible().catch(() => false);
+    if (!visible) return;
+
+    // Dismiss if the toast exposes a close control — faster than waiting it out.
+    const close = this.page
+      .locator('#b-toaster-top-right .toast .close, #b-toaster-top-right .toast [aria-label="Close"]')
+      .first();
+    if (await close.isVisible().catch(() => false)) {
+      await close.click({ timeout: 1000 }).catch(() => undefined);
+    }
     await toast.first().waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => undefined);
-    // If multiple remain, give them a short extra settle.
-    await this.page.waitForTimeout(200);
   }
 
   /** Footer Cancel — closes the Bulk Selection modal after a match. */
@@ -549,14 +566,23 @@ export class ServicesPage {
    *   2. Wait 3.5 s for the download bar to clear on its own.
    *   3. Take the screenshot — toast is still visible and fully unobscured.
    */
-  async waitForBulkOnboardUploadFeedback(modal: Locator): Promise<BulkOnboardUploadFeedback> {
+  /**
+   * @param settleAfterMs Extra pause before screenshot. Use ~3000 only when a
+   * Chrome download bar may cover the toast (Bulk Onboard sample upload).
+   * Default is short — most submits have no download bar.
+   */
+  async waitForBulkOnboardUploadFeedback(
+    modal: Locator,
+    options?: { settleAfterMs?: number },
+  ): Promise<BulkOnboardUploadFeedback> {
+    const settleAfterMs = options?.settleAfterMs ?? 400;
     // Bootstrap-Vue toast container confirmed from app DOM
     const bvToastSelector = '#b-toaster-top-right .toast, #b-toaster-top-right .toast.show';
     const fallbackSelector = '.alert-success[role="alert"], .alert-danger[role="alert"]';
     const anySelector = `${bvToastSelector}, ${fallbackSelector}`;
 
     try {
-      await this.page.waitForSelector(anySelector, { state: 'visible', timeout: 15000 });
+      await this.page.waitForSelector(anySelector, { state: 'visible', timeout: 12000 });
     } catch {
       return {
         status: 'neutral',
@@ -565,13 +591,13 @@ export class ServicesPage {
       };
     }
 
-    // Step 1 — read status/message from DOM while toast is present
+    // Read status/message from DOM while toast is present
     const feedback = await this.readBulkOnboardUploadFeedback(modal);
 
-    // Step 2 — wait for browser download bar to clear (~3-4 s after download)
-    await this.page.waitForTimeout(3500);
+    if (settleAfterMs > 0) {
+      await this.page.waitForTimeout(settleAfterMs);
+    }
 
-    // Step 3 — take screenshot; toast is still showing and fully unobscured
     const screenshot = await silentScreenshot(this.page);
 
     return {
@@ -688,20 +714,20 @@ export class ServicesPage {
   }
 
   async openKothonRowDropdown(row?: Locator): Promise<Buffer | undefined> {
-    await waitForOverlaysGone(this.page, 10000);
+    await waitForOverlaysGone(this.page, 5000);
     const tableReady = this.servicesDashboardSection().locator('table, .table').first();
-    await tableReady.waitFor({ state: 'visible', timeout: 15000 }).catch(() => undefined);
+    await tableReady.waitFor({ state: 'visible', timeout: 10000 }).catch(() => undefined);
 
     const toggle = this.kothonRowDropdownToggle(row);
-    await expect(toggle).toBeVisible({ timeout: 20000 });
+    await expect(toggle).toBeVisible({ timeout: 15000 });
     await toggle.scrollIntoViewIfNeeded();
 
     // Re-open if the menu is already closed / collapsed.
     if (!(await this.kothonRowDropdownMenu().isVisible().catch(() => false))) {
-      await toggle.click({ timeout: 15000 });
+      await toggle.click({ timeout: 10000 });
     }
-    await expect(this.kothonRowDropdownMenu()).toBeVisible({ timeout: 10000 });
-    await waitForPageSettled(this.page, { settleMs: 300 });
+    await expect(this.kothonRowDropdownMenu()).toBeVisible({ timeout: 8000 });
+    await this.page.waitForTimeout(150);
     return silentScreenshot(this.page);
   }
 
@@ -730,8 +756,8 @@ export class ServicesPage {
       .getByText(label, { exact: true })
       .first();
     await expect(item).toBeVisible({ timeout: 10000 });
-    await item.click({ timeout: 15000 });
-    await waitForPageSettled(this.page, { settleMs: 400 });
+    await item.click({ timeout: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 200, timeoutMs: 4000, contentTimeoutMs: 1200 });
   }
 
   /** Open the row dropdown, screenshot, then click an option immediately. */
@@ -757,9 +783,9 @@ export class ServicesPage {
         .filter({ hasText: titlePattern })
         .last();
     }
-    await expect(modal).toBeVisible({ timeout: 20000 });
-    await waitForOverlaysGone(this.page, 10000);
-    await waitForPageSettled(this.page, { settleMs: 400 });
+    await expect(modal).toBeVisible({ timeout: 15000 });
+    await waitForOverlaysGone(this.page, 5000);
+    await waitForPageSettled(this.page, { settleMs: 200, timeoutMs: 4000, contentTimeoutMs: 1200 });
     return modal;
   }
 
