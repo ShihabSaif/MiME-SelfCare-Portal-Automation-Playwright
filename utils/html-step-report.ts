@@ -28,7 +28,7 @@ const ORDERED_REPORT_SECTIONS = [
   'Recharge',
   'Recharge SSL',
   'Wallet Transfer',
-  'Payment History',
+  'Wallet History',
   'Inventory',
   'Complains',
   'My Profile',

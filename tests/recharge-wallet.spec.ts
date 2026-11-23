@@ -59,7 +59,7 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
     });
   }
 
-  async function stopOnToastFailure(message: string): Promise<never> {
+  async function stopOnFailure(message: string): Promise<never> {
     overall = 'failed';
     throw new Error(message || 'Recharge failed');
   }
@@ -73,7 +73,7 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
     const rechargeToast = await rechargeWalletPage.openWalletsAndClickRechargeWallet();
     await recordToastStep(page, 'Recharge wallet page', rechargeToast, 'success');
     if (rechargeToast.status === 'failed') {
-      await stopOnToastFailure(rechargeToast.message);
+      await stopOnFailure(rechargeToast.message);
     }
 
     const {
@@ -91,7 +91,7 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
     );
     if (amountToast.status === 'failed') {
       await recordToastStep(page, 'Pay with bKash failed', amountToast, 'failed');
-      await stopOnToastFailure(amountToast.message);
+      await stopOnFailure(amountToast.message);
     }
 
     const {
@@ -108,7 +108,7 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
     );
     if (bkashNumberToast.status === 'failed') {
       await recordToastStep(gatewayPage, 'bKash number submit failed', bkashNumberToast, 'failed');
-      await stopOnToastFailure(bkashNumberToast.message);
+      await stopOnFailure(bkashNumberToast.message);
     }
 
     await gatewayPage.waitForLoadState('domcontentloaded').catch(() => undefined);
@@ -125,34 +125,48 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
       toast: otpToast,
       screenshot: otpShot,
       formUrl: otpUrl,
+      gatewayError: otpError,
     } = await rechargeWalletPage.enterVerificationCodeAndConfirm(gatewayPage, bkashVerificationCode);
     await report.addStepWithBuffer(
       otpShot ?? null,
       gatewayPage,
       'OTP given',
-      otpToast.status === 'failed' ? 'failed' : 'success',
+      otpError || otpToast.status === 'failed' ? 'failed' : 'success',
       { url: otpUrl },
     );
-    if (otpToast.status === 'failed') {
-      await recordToastStep(gatewayPage, 'OTP confirm failed', otpToast, 'failed');
-      await stopOnToastFailure(otpToast.message);
+    if (otpError || otpToast.status === 'failed') {
+      await report.addStepWithBuffer(
+        otpError?.screenshot ?? otpToast.screenshot ?? (await silentScreenshot(gatewayPage)) ?? null,
+        gatewayPage,
+        `Incorrect verification code — ${otpError?.message || otpToast.message || 'rejected'}`,
+        'failed',
+      );
+      await stopOnFailure(
+        otpError?.message || otpToast.message || 'Incorrect bKash verification code',
+      );
     }
 
     const {
       toast: pinToast,
       screenshot: pinShot,
       formUrl: pinUrl,
+      gatewayError: pinError,
     } = await rechargeWalletPage.enterPinAndConfirm(gatewayPage, bkashPin);
     await report.addStepWithBuffer(
       pinShot ?? null,
       gatewayPage,
       'PIN given',
-      pinToast.status === 'failed' ? 'failed' : 'success',
+      pinError || pinToast.status === 'failed' ? 'failed' : 'success',
       { url: pinUrl },
     );
-    if (pinToast.status === 'failed') {
-      await recordToastStep(gatewayPage, 'PIN confirm failed', pinToast, 'failed');
-      await stopOnToastFailure(pinToast.message);
+    if (pinError || pinToast.status === 'failed') {
+      await report.addStepWithBuffer(
+        pinError?.screenshot ?? pinToast.screenshot ?? (await silentScreenshot(gatewayPage)) ?? null,
+        gatewayPage,
+        `Incorrect PIN — ${pinError?.message || pinToast.message || 'rejected'}`,
+        'failed',
+      );
+      await stopOnFailure(pinError?.message || pinToast.message || 'Incorrect bKash PIN');
     }
 
     const paymentDecision = await rechargeWalletPage.waitForDashboardAndGetPaymentStatus(gatewayPage);
@@ -168,13 +182,10 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
         : paymentDecision.status === 'failed'
           ? 'failed'
           : 'none';
-    // Use settled callback-page screenshot (not an early toast capture).
     await report.addStepWithBuffer(
       paymentDecision.screenshot ?? (await silentScreenshot(paymentDecision.page)) ?? null,
       paymentDecision.page,
-      paymentDecision.message
-        ? `${finalStatusLabel} — ${paymentDecision.message}`
-        : finalStatusLabel,
+      paymentDecision.message ? `${finalStatusLabel} — ${paymentDecision.message}` : finalStatusLabel,
       finalStatus === 'none' ? 'neutral' : finalStatus,
     );
 
@@ -182,8 +193,11 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
       const failedScreenshotPath = `test-results/payment-status-failed-${Date.now()}.png`;
       const buf = paymentDecision.screenshot ?? (await silentScreenshot(paymentDecision.page));
       if (buf) fs.writeFileSync(failedScreenshotPath, buf);
-      await testInfo.attach('payment-status-failed', { path: failedScreenshotPath, contentType: 'image/png' });
-      await stopOnToastFailure(
+      await testInfo.attach('payment-status-failed', {
+        path: failedScreenshotPath,
+        contentType: 'image/png',
+      });
+      await stopOnFailure(
         paymentDecision.message || 'Payment status is failed/invalid after returning to dashboard.',
       );
     }
@@ -206,12 +220,13 @@ test('click recharge wallet using stored login token', async ({ page }, testInfo
   } catch (error) {
     overall = 'failed';
     if (!report.toastFailureRecorded) {
-      const toast = await captureToastOrQuickScreenshot(page, 1200);
-      await report
-        .recordToastFeedback(page, 'Recharge section failed state', toast, {
-          defaultForNone: 'failed',
-          includeMessageInTitle: true,
-        })
+      await captureToastOrQuickScreenshot(page, 800)
+        .then((toast) =>
+          report.recordToastFeedback(page, 'Recharge section failed state', toast, {
+            defaultForNone: 'failed',
+            includeMessageInTitle: true,
+          }),
+        )
         .catch(() => undefined);
     }
     logFlowFailure('Recharge', error);

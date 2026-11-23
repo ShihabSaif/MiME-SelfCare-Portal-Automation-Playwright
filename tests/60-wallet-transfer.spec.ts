@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { test } from '../fixtures/shared-browser';
 import { MyPortalLoginPage } from '../pages/myportal-login.page';
 import { WalletTransferPage } from '../pages/wallet-transfer.page';
 import { logFlowFailure } from '../utils/flow-test';
@@ -19,12 +19,16 @@ test('open Wallet Transfer section', async ({ page }) => {
   }
 
   try {
+    // First shared-browser section only: enter the app once.
     await page.goto(process.env.MYPORTAL_URL || 'https://mctest-myportal.mimebd.com/', {
       waitUntil: 'domcontentloaded',
     });
-    // await report.addStep(page, 'Wallet Transfer landing page');
     await loginPage.loginIfNeeded(username, password);
-    await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+    await page
+      .locator('.main-menu, .main-menu-content')
+      .filter({ hasText: /wallets|services|inventory/i })
+      .first()
+      .waitFor({ state: 'visible', timeout: 20000 });
 
     await walletTransferPage.openWalletTransfer();
     await walletTransferPage.waitForWalletTransferPageLoaded();
@@ -34,14 +38,13 @@ test('open Wallet Transfer section', async ({ page }) => {
       'Wallet Transfer page loaded',
       'success',
     );
-    await walletTransferPage.pauseAfterScreenshot();
 
     overall = 'passed';
-    return;
   } catch (error) {
     overall = 'failed';
     logFlowFailure('Wallet Transfer', error);
     await report.addStep(page, 'Wallet Transfer failed state', 'failed').catch(() => undefined);
+    throw error;
   } finally {
     report.finalize(overall);
   }

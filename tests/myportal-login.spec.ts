@@ -27,6 +27,11 @@ test('standalone login to MiME Self-Care', async ({ page }) => {
   );
   await loginPage.submitCredentials();
   await loginPage.waitForDashboardAfterLogin();
+  if (/\/login/i.test(page.url())) {
+    await report.addStep(page, 'Login failed — still on login page', 'failed');
+    report.finalize('failed');
+    throw new Error('Login did not reach the app dashboard.');
+  }
   await report.addStep(page, 'Dashboard after login');
   await page.context().storageState({ path: 'playwright/.auth/user.json' });
   report.finalize('passed');

@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { screenshotAfterSettle, waitForPageSettled } from '../utils/page-settle';
@@ -14,14 +14,38 @@ const RECEIPT_LOADER_SELECTORS = [
   '[class*="page-loader"]',
 ];
 
-export class PaymentHistoryPage {
+export class WalletHistoryPage {
   constructor(private readonly page: Page) {}
 
-  /**
-   * Waits until Payment History has finished loading (card, table, Receipt actions).
-   * The page often shows a loader for several seconds before rows appear.
-   */
-  async waitForPaymentHistoryPageLoaded(): Promise<void> {
+  private async firstVisible(locators: Locator[]): Promise<Locator> {
+    for (const locator of locators) {
+      const first = locator.first();
+      if (await first.isVisible().catch(() => false)) return first;
+      await first.waitFor({ state: 'visible', timeout: 10000 }).catch(() => undefined);
+      if (await first.isVisible().catch(() => false)) return first;
+    }
+    throw new Error('Wallet History navigation element is not visible.');
+  }
+
+  /** Expand Wallets parent if Wallet History is hidden in a collapsed submenu. */
+  private async ensureWalletsSubmenuOpen(): Promise<void> {
+    const historyTitle = this.page
+      .locator('.main-menu span.menu-title')
+      .filter({ hasText: /^wallet history$/i })
+      .first();
+    if (await historyTitle.isVisible().catch(() => false)) return;
+
+    const wallets = await this.firstVisible([
+      this.page.getByRole('link', { name: /^wallets$/i }),
+      this.page.locator('a:has(.menu-title:text("Wallets"))'),
+      this.page.locator('li.nav-item.has-sub a:has-text("Wallets")'),
+      this.page.locator('.main-menu span.menu-title').filter({ hasText: /^wallets$/i }),
+    ]);
+    await wallets.click();
+    await historyTitle.waitFor({ state: 'visible', timeout: 8000 }).catch(() => undefined);
+  }
+
+  async waitForWalletHistoryPageLoaded(): Promise<void> {
     await waitForPageSettled(this.page, { requireAppCard: true, timeoutMs: 15000 });
 
     await this.page
@@ -38,32 +62,32 @@ export class PaymentHistoryPage {
     await this.page
       .getByRole('button', { name: /receipt/i })
       .first()
-      .waitFor({ state: 'visible', timeout: 20000 });
+      .waitFor({ state: 'visible', timeout: 20000 })
+      .catch(() => undefined);
 
     await waitForPageSettled(this.page, { requireAppCard: true, settleMs: 400 });
   }
 
-  /**
-   * Clicks the Payment History sidebar/nav link and waits for the page to fully render.
-   */
-  async openPaymentHistory(): Promise<void> {
+  /** Click Wallet History from the current page (no dashboard reset). */
+  async openWalletHistory(): Promise<void> {
     await this.page.waitForLoadState('domcontentloaded').catch(() => undefined);
+    await this.ensureWalletsSubmenuOpen();
 
-    const link = this.page
-      .locator('.main-menu span.menu-title')
-      .filter({ hasText: /^payment history$/i })
-      .first();
-    await link.waitFor({ state: 'visible', timeout: 10000 });
+    const link = await this.firstVisible([
+      this.page.getByRole('link', { name: /^wallet history$/i }),
+      this.page.locator('.main-menu span.menu-title').filter({ hasText: /^wallet history$/i }),
+      this.page.locator('a[href="/wallet/history"], a[href*="wallet/history"]'),
+      this.page.locator('a:has-text("Wallet History")'),
+    ]);
+    await link.scrollIntoViewIfNeeded();
     await link.click();
-    await this.waitForPaymentHistoryPageLoaded();
+    await this.waitForWalletHistoryPageLoaded();
   }
 
-  /** Screenshot after `openPaymentHistory()` / `waitForPaymentHistoryPageLoaded()`. */
   async screenshotLoadedPage(): Promise<Buffer | undefined> {
     return screenshotAfterSettle(this.page, { requireAppCard: true, settleMs: 300 });
   }
 
-  /** After Receipt click: wait until in-page spinners / blocking loaders are gone. */
   async waitForReceiptDownloadLoaderGone(timeoutMs = 30_000): Promise<void> {
     await expect
       .poll(
@@ -79,11 +103,6 @@ export class PaymentHistoryPage {
       .toBeTruthy();
   }
 
-  /**
-   * Clicks the first "Receipt" button, waits for loaders to clear and the PDF
-   * download to start, screenshots while the browser save/download UI is visible,
-   * then saves the file under `saveDir`.
-   */
   async clickReceiptAndSave(saveDir: string): Promise<{ screenshot?: Buffer; savedPath: string }> {
     const receiptBtn = this.page.getByRole('button', { name: /receipt/i }).first();
 
@@ -95,7 +114,6 @@ export class PaymentHistoryPage {
 
     const [download] = await Promise.all([downloadPromise, this.waitForReceiptDownloadLoaderGone()]);
 
-    // Brief pause so Chrome’s download / save bar is visible in the capture.
     await this.page.waitForTimeout(700);
     const screenshot = await silentScreenshot(this.page);
 

@@ -4,6 +4,12 @@ import { captureAndReadToast, pollForOutcomeToast, silentScreenshot, type ToastC
 
 export type PaymentStatus = 'success' | 'failed' | 'unknown';
 
+export interface BkashGatewayError {
+  kind: 'otp' | 'pin' | 'generic';
+  message: string;
+  screenshot?: Buffer;
+}
+
 export class RechargeWalletPage {
   constructor(private readonly page: Page) {}
   private readonly visualDelayMs = 350;
@@ -212,15 +218,144 @@ export class RechargeWalletPage {
     return { toast, screenshot, formUrl };
   }
 
-  /** Fill OTP, screenshot before Confirm, then confirm. */
+  /**
+   * After OTP/PIN confirm, poll for an on-page validation error
+   * (incorrect verification code / wrong PIN) and capture it.
+   */
+  async waitForBkashGatewayError(
+    gatewayPage: Page,
+    kind: 'otp' | 'pin',
+    timeoutMs = 8000,
+  ): Promise<BkashGatewayError | null> {
+    const otpPattern =
+      /wrong\s*verification\s*code|incorrect\s*(verification\s*)?code|invalid\s*(verification\s*)?code|wrong\s*(otp|code)|otp\s*(is\s*)?(invalid|incorrect|wrong)|verification\s*code\s*(is\s*)?(invalid|incorrect|wrong)|enter\s*valid\s*(verification\s*)?code/i;
+    const pinPattern =
+      /wrong\s*pin|incorrect\s*pin|invalid\s*pin|pin\s*(is\s*)?(invalid|incorrect|wrong)|enter\s*valid\s*pin/i;
+    const genericPattern =
+      /something\s*went\s*wrong|try\s*again|transaction\s*failed|payment\s*declined/i;
+    const pattern = kind === 'otp' ? otpPattern : pinPattern;
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (gatewayPage.isClosed()) return null;
+
+      const errorNode = gatewayPage
+        .locator('p, span, div, li, [role="alert"], [class*="error"]')
+        .filter({ hasText: pattern })
+        .first();
+
+      if (await errorNode.isVisible().catch(() => false)) {
+        await gatewayPage.waitForTimeout(400);
+        const raw = ((await errorNode.innerText().catch(() => '')) || '').trim().replace(/\s+/g, ' ');
+        const matched = raw.match(pattern)?.[0] || raw;
+        return {
+          kind,
+          message: matched || (kind === 'otp' ? 'Wrong verification code' : 'Wrong PIN'),
+          screenshot: await silentScreenshot(gatewayPage),
+        };
+      }
+
+      const bodyText = ((await gatewayPage.locator('body').innerText().catch(() => '')) || '').trim();
+      if (pattern.test(bodyText)) {
+        const match = bodyText.match(pattern);
+        await gatewayPage.waitForTimeout(300);
+        return {
+          kind,
+          message: (match?.[0] || (kind === 'otp' ? 'Incorrect verification code' : 'Wrong PIN'))
+            .replace(/\s+/g, ' ')
+            .trim(),
+          screenshot: await silentScreenshot(gatewayPage),
+        };
+      }
+
+      // Still on the same step with no navigation forward → likely rejected input.
+      const stillOnOtp =
+        kind === 'otp' &&
+        (await gatewayPage
+          .getByText(/verification code|enter 6 digit code|resend code/i)
+          .first()
+          .isVisible()
+          .catch(() => false));
+      const stillOnPin =
+        kind === 'pin' &&
+        (await gatewayPage
+          .getByText(/enter pin|pin of your bkash/i)
+          .first()
+          .isVisible()
+          .catch(() => false));
+
+      if ((stillOnOtp || stillOnPin) && genericPattern.test(bodyText)) {
+        await gatewayPage.waitForTimeout(300);
+        return {
+          kind,
+          message: bodyText.match(genericPattern)?.[0] || 'Gateway rejected the input',
+          screenshot: await silentScreenshot(gatewayPage),
+        };
+      }
+
+      await gatewayPage.waitForTimeout(200);
+    }
+
+    // If confirm did not advance off OTP/PIN after waiting, treat as validation failure.
+    const stuckOnOtp =
+      kind === 'otp' &&
+      (await gatewayPage
+        .getByText(/verification code|enter 6 digit code|resend code/i)
+        .first()
+        .isVisible()
+        .catch(() => false));
+    const stuckOnPin =
+      kind === 'pin' &&
+      (await gatewayPage
+        .getByText(/enter pin|pin of your bkash/i)
+        .first()
+        .isVisible()
+        .catch(() => false));
+    const advancedToPin =
+      kind === 'otp' &&
+      (await gatewayPage
+        .getByText(/enter pin|pin of your bkash/i)
+        .first()
+        .isVisible()
+        .catch(() => false));
+    const leftGateway =
+      (await gatewayPage
+        .locator('h1')
+        .filter({ hasText: /payment (successful|failed)/i })
+        .first()
+        .isVisible()
+        .catch(() => false));
+
+    if ((stuckOnOtp || stuckOnPin) && !advancedToPin && !leftGateway) {
+      return {
+        kind,
+        message:
+          kind === 'otp'
+            ? 'Incorrect verification code (still on OTP page after confirm)'
+            : 'Incorrect PIN (still on PIN page after confirm)',
+        screenshot: await silentScreenshot(gatewayPage),
+      };
+    }
+
+    return null;
+  }
+
+  /** Fill OTP, screenshot before Confirm, then confirm. Detects incorrect code. */
   async enterVerificationCodeAndConfirm(
     gatewayPage: Page,
     verificationCode: string,
-  ): Promise<{ toast: ToastCapture; screenshot?: Buffer; formUrl: string }> {
+  ): Promise<{
+    toast: ToastCapture;
+    screenshot?: Buffer;
+    formUrl: string;
+    gatewayError: BkashGatewayError | null;
+  }> {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const verificationCodeInput = await this.bkashVerificationCodeInput(gatewayPage);
-    await verificationCodeInput.fill(verificationCode);
+    await verificationCodeInput.click();
+    await verificationCodeInput.fill('');
+    await verificationCodeInput.pressSequentially(verificationCode, { delay: 30 });
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const confirmButton = await this.bkashSubmitButton(gatewayPage);
@@ -228,20 +363,34 @@ export class RechargeWalletPage {
     const screenshot = await silentScreenshot(gatewayPage);
 
     await confirmButton.click();
+    const gatewayError = await this.waitForBkashGatewayError(gatewayPage, 'otp');
     const toast =
-      (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
-    return { toast, screenshot, formUrl };
+      gatewayError != null
+        ? {
+            status: 'failed' as const,
+            message: gatewayError.message,
+            screenshot: gatewayError.screenshot,
+          }
+        : (await pollForOutcomeToast(gatewayPage, 1500)) ?? (await captureAndReadToast(gatewayPage, 400));
+    return { toast, screenshot, formUrl, gatewayError };
   }
 
-  /** Fill PIN, screenshot before Confirm, then confirm. */
+  /** Fill PIN, screenshot before Confirm, then confirm. Detects incorrect PIN. */
   async enterPinAndConfirm(
     gatewayPage: Page,
     pin: string,
-  ): Promise<{ toast: ToastCapture; screenshot?: Buffer; formUrl: string }> {
+  ): Promise<{
+    toast: ToastCapture;
+    screenshot?: Buffer;
+    formUrl: string;
+    gatewayError: BkashGatewayError | null;
+  }> {
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const pinInput = await this.bkashPinInput(gatewayPage);
-    await pinInput.fill(pin);
+    await pinInput.click();
+    await pinInput.fill('');
+    await pinInput.pressSequentially(pin, { delay: 30 });
     await gatewayPage.waitForTimeout(this.visualDelayMs);
 
     const confirmButton = await this.bkashSubmitButton(gatewayPage);
@@ -249,9 +398,16 @@ export class RechargeWalletPage {
     const screenshot = await silentScreenshot(gatewayPage);
 
     await confirmButton.click();
+    const gatewayError = await this.waitForBkashGatewayError(gatewayPage, 'pin');
     const toast =
-      (await pollForOutcomeToast(gatewayPage, 2000)) ?? (await captureAndReadToast(gatewayPage, 400));
-    return { toast, screenshot, formUrl };
+      gatewayError != null
+        ? {
+            status: 'failed' as const,
+            message: gatewayError.message,
+            screenshot: gatewayError.screenshot,
+          }
+        : (await pollForOutcomeToast(gatewayPage, 1500)) ?? (await captureAndReadToast(gatewayPage, 400));
+    return { toast, screenshot, formUrl, gatewayError };
   }
 
   async captureGatewayPage(gatewayPage: Page): Promise<ToastCapture> {

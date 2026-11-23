@@ -108,8 +108,12 @@ export class MyPortalLoginPage {
   }
 
   async loginIfNeeded(username: string, password: string): Promise<void> {
+    await this.page.waitForLoadState('domcontentloaded').catch(() => undefined);
+
+    const onLoginUrl = /\/login/i.test(this.page.url());
     const usernamePromptVisible = await this.page
       .getByLabel(/username|user id|email/i)
+      .or(this.page.getByPlaceholder(/username|user id|email/i))
       .first()
       .isVisible()
       .catch(() => false);
@@ -120,8 +124,19 @@ export class MyPortalLoginPage {
       .isVisible()
       .catch(() => false);
 
-    if (usernamePromptVisible || signInButtonVisible) {
+    if (onLoginUrl || usernamePromptVisible || signInButtonVisible) {
       await this.login(username, password);
+    }
+
+    const stillOnLogin =
+      /\/login/i.test(this.page.url()) ||
+      (await this.page
+        .getByRole('button', { name: /sign in|log ?in/i })
+        .first()
+        .isVisible()
+        .catch(() => false));
+    if (stillOnLogin) {
+      throw new Error('Login did not reach the app dashboard (still on login page).');
     }
   }
 

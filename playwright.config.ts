@@ -69,41 +69,14 @@ export default defineConfig({
       use: { ...desktopChrome, storageState: authFile },
       dependencies: ['login'],
     },
+    /*
+     * One Chrome window from wallet-transfer onward: shared worker context,
+     * specs run serially in this fixed order (one project = one browser).
+     */
     {
-      name: 'wallet-transfer',
-      testMatch: /wallet-transfer\.spec\.ts/,
+      name: 'from-wallet-transfer',
+      testMatch: /6[0-5]-.*\.spec\.ts/,
       use: { ...desktopChrome, storageState: authFile },
-      dependencies: ['login'],
-    },
-    {
-      name: 'payment-history',
-      testMatch: /payment-history\.spec\.ts/,
-      use: { ...desktopChrome, storageState: authFile },
-      dependencies: ['login'],
-    },
-    {
-      name: 'inventory',
-      testMatch: /inventory\.spec\.ts/,
-      use: { ...desktopChrome, storageState: authFile },
-      dependencies: ['login'],
-    },
-    {
-      name: 'complains',
-      testMatch: /complains\.spec\.ts/,
-      use: { ...desktopChrome, storageState: authFile },
-      dependencies: ['login'],
-    },
-    {
-      name: 'my-profile',
-      testMatch: /my-profile\.spec\.ts/,
-      use: { ...desktopChrome, storageState: authFile },
-      dependencies: ['login'],
-    },
-    {
-      name: 'my-profile-v2',
-      testMatch: /my-profile-v2\.spec\.ts/,
-      use: { ...desktopChrome, storageState: authFile },
-      /* Depends on login only so `playwright test tests/my-profile-v2.spec.ts` does not run my-profile. */
       dependencies: ['login'],
     },
 
