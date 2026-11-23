@@ -5,10 +5,11 @@ import { MyPortalLoginPage } from '../pages/myportal-login.page';
 import { ServicesPage } from '../pages/services.page';
 import { logFlowFailure } from '../utils/flow-test';
 import { HtmlStepReport } from '../utils/html-step-report';
+import { waitForPageSettled } from '../utils/page-settle';
 import { silentScreenshot } from '../utils/screenshot';
 
 test('navigate to Services section from dashboard', async ({ page }) => {
-  test.setTimeout(120000);
+  test.setTimeout(420000);
 
   const report = new HtmlStepReport('Service');
   const loginPage = new MyPortalLoginPage(page);
@@ -28,15 +29,15 @@ test('navigate to Services section from dashboard', async ({ page }) => {
     await page.waitForLoadState('networkidle').catch(() => undefined);
     await report.addStep(page, 'Services test landing page');
 
-    // await loginPage.loginIfNeeded(username, password);
-    // await page.waitForLoadState('networkidle').catch(() => undefined);
-    // await report.addStep(page, 'Services test after login check');
+    await loginPage.loginIfNeeded(username, password);
+    await page.waitForLoadState('networkidle').catch(() => undefined);
+    await report.addStep(page, 'Services test after login check');
 
-    // await servicesPage.openServices();
-    // await report.addStep(page, 'Services tab clicked');
+    await servicesPage.openServices();
+    await report.addStep(page, 'Services tab clicked');
 
-    // await servicesPage.expectServicesVisible();
-    // await report.addStep(page, 'Services section visible', 'success');
+    await servicesPage.expectServicesVisible();
+    await report.addStep(page, 'Services section visible', 'success');
 
     await servicesPage.openMimeInternetTab();
     await report.addStep(page, 'MiME Internet tab active', 'success');
@@ -153,6 +154,316 @@ test('navigate to Services section from dashboard', async ({ page }) => {
           await servicesPage.closeModalWithHeaderCross(bulkOnboard3);
           await report.addStep(page, 'Kothon: Bulk Onboard modal closed after upload', 'success');
         }
+
+        // ── Bulk Recharge Upload ─────────────────────────────────────────────
+        await servicesPage.clickKothonBulkRechargeUpload();
+        let bulkRechargeModal = await servicesPage.expectBulkRechargeModalVisible();
+        await report.addStep(page, 'Kothon: Bulk Recharge Upload modal open', 'success');
+
+        const rechargeSaveDir = path.join('test-results', 'downloads', 'kothon-recharge');
+        const rechargeDemoFile = await servicesPage.clickDownloadDemoFileAndSave(
+          bulkRechargeModal,
+          rechargeSaveDir,
+        );
+        await report.addStep(page, `Kothon: Bulk Recharge demo saved to ${rechargeDemoFile}`, 'success');
+
+        const rechargeBrowseShot = await servicesPage.chooseBulkOnboardExcelViaBrowse(
+          bulkRechargeModal,
+          rechargeDemoFile,
+        );
+        await report.addStepWithBuffer(
+          rechargeBrowseShot ?? null,
+          page,
+          `Kothon: Bulk Recharge Browse — selected ${path.basename(rechargeDemoFile)}`,
+          'success',
+        );
+
+        const rechargeUploadClickShot = await servicesPage.clickBulkOnboardModalUpload(bulkRechargeModal);
+        await report.addStepWithBuffer(
+          rechargeUploadClickShot ?? null,
+          page,
+          'Kothon: Bulk Recharge Upload button clicked',
+          'success',
+        );
+
+        const rechargeFeedback = await servicesPage.waitForBulkOnboardUploadFeedback(bulkRechargeModal);
+        await report.addStepWithBuffer(
+          rechargeFeedback.screenshot ?? null,
+          page,
+          `Kothon: Bulk Recharge Upload — ${rechargeFeedback.message || rechargeFeedback.status}`,
+          rechargeFeedback.status,
+        );
+
+        if (rechargeFeedback.status === 'failed') {
+          if (await bulkRechargeModal.isVisible().catch(() => false)) {
+            await servicesPage.closeModalWithHeaderCross(bulkRechargeModal).catch(() => undefined);
+          }
+          logFlowFailure('Service', new Error(`Bulk Recharge upload: ${rechargeFeedback.message}`));
+          overall = 'failed';
+        } else {
+          // Matched state: Cancel closes the modal (first pass).
+          await servicesPage.clickBulkRechargeModalCancel(bulkRechargeModal);
+          await report.addStep(page, 'Kothon: Bulk Recharge Cancel closed matched modal', 'success');
+
+          // Second pass: open again, re-upload same demo file.
+          await servicesPage.clickKothonBulkRechargeUpload();
+          bulkRechargeModal = await servicesPage.expectBulkRechargeModalVisible();
+          await report.addStep(page, 'Kothon: Bulk Recharge Upload modal open (second time)', 'success');
+
+          const rechargeBrowse2Shot = await servicesPage.chooseBulkOnboardExcelViaBrowse(
+            bulkRechargeModal,
+            rechargeDemoFile,
+          );
+          await report.addStepWithBuffer(
+            rechargeBrowse2Shot ?? null,
+            page,
+            `Kothon: Bulk Recharge Browse (2nd) — selected ${path.basename(rechargeDemoFile)}`,
+            'success',
+          );
+
+          const rechargeUpload2Shot = await servicesPage.clickBulkOnboardModalUpload(bulkRechargeModal);
+          await report.addStepWithBuffer(
+            rechargeUpload2Shot ?? null,
+            page,
+            'Kothon: Bulk Recharge Upload button clicked (second time)',
+            'success',
+          );
+
+          const rechargeFeedback2 = await servicesPage.waitForBulkOnboardUploadFeedback(bulkRechargeModal);
+          await report.addStepWithBuffer(
+            rechargeFeedback2.screenshot ?? null,
+            page,
+            `Kothon: Bulk Recharge Upload (2nd) — ${rechargeFeedback2.message || rechargeFeedback2.status}`,
+            rechargeFeedback2.status,
+          );
+
+          if (rechargeFeedback2.status === 'failed') {
+            if (await bulkRechargeModal.isVisible().catch(() => false)) {
+              await servicesPage.clickBulkRechargeModalCancel(bulkRechargeModal).catch(() => undefined);
+            }
+            logFlowFailure(
+              'Service',
+              new Error(`Bulk Recharge upload (2nd): ${rechargeFeedback2.message}`),
+            );
+            overall = 'failed';
+          } else {
+            await servicesPage.expectBulkRechargeMatchedRowCount(bulkRechargeModal, 3);
+            await report.addStep(page, 'Kothon: Bulk Recharge matched table shows 3 rows', 'success');
+
+            await servicesPage.deleteFirstBulkRechargeMatchedRow(bulkRechargeModal);
+            await servicesPage.expectBulkRechargeMatchedRowCount(bulkRechargeModal, 2);
+            await report.addStep(
+              page,
+              'Kothon: Bulk Recharge first row deleted — 2 rows remain',
+              'success',
+            );
+
+            const bulkRechargeClickShot =
+              await servicesPage.clickBulkRechargeModalSubmit(bulkRechargeModal);
+            await report.addStepWithBuffer(
+              bulkRechargeClickShot ?? null,
+              page,
+              'Kothon: Bulk Recharge submit clicked',
+              'success',
+            );
+
+            const bulkRechargeResult =
+              await servicesPage.waitForBulkRechargeSubmitFeedback(bulkRechargeModal);
+            await report.addStepWithBuffer(
+              bulkRechargeResult.screenshot ?? null,
+              page,
+              `Kothon: Bulk Recharge submit — ${bulkRechargeResult.message || bulkRechargeResult.status}`,
+              bulkRechargeResult.status,
+            );
+
+            if (await bulkRechargeModal.isVisible().catch(() => false)) {
+              await servicesPage
+                .clickBulkRechargeModalCancel(bulkRechargeModal)
+                .catch(() => servicesPage.closeModalWithHeaderCross(bulkRechargeModal))
+                .catch(() => undefined);
+              await page.waitForTimeout(300);
+              const closedShot = await silentScreenshot(page);
+              await report.addStepWithBuffer(
+                closedShot ?? null,
+                page,
+                'Kothon: Bulk Recharge modal closed after submit',
+                'success',
+              );
+            }
+
+            if (bulkRechargeResult.status === 'failed') {
+              logFlowFailure(
+                'Service',
+                new Error(`Bulk Recharge submit: ${bulkRechargeResult.message}`),
+              );
+              overall = 'failed';
+            }
+          }
+        }
+
+        // ── Kothon row Dropdown actions (first list row) ───────────────────
+        await servicesPage.waitForToastsGone(5000);
+        await waitForPageSettled(page, { settleMs: 400 }).catch(() => undefined);
+
+        // 1) Recharge → Transfer Balance
+        const rechargeMenuShot = await servicesPage.openKothonRowDropdownAndClick('Recharge');
+        await report.addStepWithBuffer(
+          rechargeMenuShot ?? null,
+          page,
+          'Kothon: row Dropdown options open (before Recharge)',
+          'success',
+        );
+        let transferModal = await servicesPage.expectModalByTitle(/transfer balance/i);
+        await report.addStep(page, 'Kothon: Transfer Balance modal open (1st)', 'success');
+
+        await servicesPage.clickModalCancel(transferModal);
+        await report.addStep(page, 'Kothon: Transfer Balance Cancel closed modal', 'success');
+
+        await servicesPage.openKothonRowDropdownAndClick('Recharge');
+        transferModal = await servicesPage.expectModalByTitle(/transfer balance/i);
+        await report.addStep(page, 'Kothon: Transfer Balance modal open (2nd)', 'success');
+
+        await servicesPage.fillModalAmount(transferModal, '-1');
+        await servicesPage.clickModalSubmit(transferModal);
+        await servicesPage.expectModalStillOpen(transferModal);
+        const rechargeValMinus1 = await servicesPage.expectAmountValidationVisible(transferModal);
+        await report.addStep(
+          page,
+          `Kothon: Transfer Balance amount -1 validation — ${rechargeValMinus1 || 'shown'}`,
+          'success',
+        );
+
+        await servicesPage.fillModalAmount(transferModal, '0');
+        await servicesPage.clickModalSubmit(transferModal);
+        await servicesPage.expectModalStillOpen(transferModal);
+        const rechargeValZero = await servicesPage.expectAmountValidationVisible(transferModal);
+        await report.addStep(
+          page,
+          `Kothon: Transfer Balance amount 0 validation — ${rechargeValZero || 'shown'}`,
+          'success',
+        );
+
+        await servicesPage.waitForToastsGone(3000);
+        await servicesPage.fillModalAmount(transferModal, '10');
+        await servicesPage.clickModalSubmit(transferModal);
+        const rechargeSubmit = await servicesPage.waitForBulkOnboardUploadFeedback(transferModal);
+        await report.addStepWithBuffer(
+          rechargeSubmit.screenshot ?? null,
+          page,
+          `Kothon: Transfer Balance submit 10 — ${rechargeSubmit.message || rechargeSubmit.status}`,
+          rechargeSubmit.status,
+        );
+        if (rechargeSubmit.status === 'failed') {
+          logFlowFailure('Service', new Error(`Transfer Balance: ${rechargeSubmit.message}`));
+          overall = 'failed';
+        }
+        await servicesPage.ensureModalClosed(transferModal);
+        await report.addStep(page, 'Kothon: Transfer Balance modal closed', 'success');
+
+        // 2) Balance — refreshes row balance (no modal)
+        const balanceMenuShot = await servicesPage.openKothonRowDropdownAndClick('Balance');
+        await report.addStepWithBuffer(
+          balanceMenuShot ?? null,
+          page,
+          'Kothon: row Dropdown options open (before Balance)',
+          'success',
+        );
+        await waitForPageSettled(page, { settleMs: 600 });
+        await report.addStep(page, 'Kothon: Balance option clicked — list refreshed', 'success');
+
+        // 3) Set Limit — same amount validation flow as Recharge
+        const setLimitMenuShot = await servicesPage.openKothonRowDropdownAndClick('Set Limit');
+        await report.addStepWithBuffer(
+          setLimitMenuShot ?? null,
+          page,
+          'Kothon: row Dropdown options open (before Set Limit)',
+          'success',
+        );
+        let setLimitModal = await servicesPage.expectModalByTitle(/set limit/i);
+        await report.addStep(page, 'Kothon: Set Limit modal open (1st)', 'success');
+
+        await servicesPage.clickModalCancel(setLimitModal);
+        await report.addStep(page, 'Kothon: Set Limit Cancel closed modal', 'success');
+
+        await servicesPage.openKothonRowDropdownAndClick('Set Limit');
+        setLimitModal = await servicesPage.expectModalByTitle(/set limit/i);
+        await report.addStep(page, 'Kothon: Set Limit modal open (2nd)', 'success');
+
+        await servicesPage.fillModalAmount(setLimitModal, '-1');
+        await servicesPage.clickModalSubmit(setLimitModal);
+        await servicesPage.expectModalStillOpen(setLimitModal);
+        const limitValMinus1 = await servicesPage.expectAmountValidationVisible(setLimitModal);
+        await report.addStep(
+          page,
+          `Kothon: Set Limit amount -1 validation — ${limitValMinus1 || 'shown'}`,
+          'success',
+        );
+
+        await servicesPage.fillModalAmount(setLimitModal, '0');
+        await servicesPage.clickModalSubmit(setLimitModal);
+        await servicesPage.expectModalStillOpen(setLimitModal);
+        const limitValZero = await servicesPage.expectAmountValidationVisible(setLimitModal);
+        await report.addStep(
+          page,
+          `Kothon: Set Limit amount 0 validation — ${limitValZero || 'shown'}`,
+          'success',
+        );
+
+        await servicesPage.waitForToastsGone(3000);
+        await servicesPage.fillModalAmount(setLimitModal, '10');
+        await servicesPage.clickModalSubmit(setLimitModal);
+        const limitSubmit = await servicesPage.waitForBulkOnboardUploadFeedback(setLimitModal);
+        await report.addStepWithBuffer(
+          limitSubmit.screenshot ?? null,
+          page,
+          `Kothon: Set Limit submit 10 — ${limitSubmit.message || limitSubmit.status}`,
+          limitSubmit.status,
+        );
+        if (limitSubmit.status === 'failed') {
+          logFlowFailure('Service', new Error(`Set Limit: ${limitSubmit.message}`));
+          overall = 'failed';
+        }
+        await servicesPage.ensureModalClosed(setLimitModal);
+        await report.addStep(page, 'Kothon: Set Limit modal closed', 'success');
+
+        // 4) Limit Set History
+        const historyMenuShot = await servicesPage.openKothonRowDropdownAndClick('Limit Set History');
+        await report.addStepWithBuffer(
+          historyMenuShot ?? null,
+          page,
+          'Kothon: row Dropdown options open (before Limit Set History)',
+          'success',
+        );
+        const historyModal = await servicesPage.expectModalByTitle(/limit set history/i);
+        await report.addStep(page, 'Kothon: Limit Set History modal open', 'success');
+        await servicesPage.ensureModalClosed(historyModal);
+        await report.addStep(page, 'Kothon: Limit Set History modal closed', 'success');
+
+        // 5) Transction (app spelling)
+        const txnMenuShot = await servicesPage.openKothonRowDropdownAndClick('Transction');
+        await report.addStepWithBuffer(
+          txnMenuShot ?? null,
+          page,
+          'Kothon: row Dropdown options open (before Transction)',
+          'success',
+        );
+        const txnModal = await servicesPage.expectModalByTitle(/transction|transaction/i);
+        await report.addStep(page, 'Kothon: Transction modal open', 'success');
+        await servicesPage.ensureModalClosed(txnModal);
+        await report.addStep(page, 'Kothon: Transction modal closed', 'success');
+
+        // 6) Call History
+        const callMenuShot = await servicesPage.openKothonRowDropdownAndClick('Call History');
+        await report.addStepWithBuffer(
+          callMenuShot ?? null,
+          page,
+          'Kothon: row Dropdown options open (before Call History)',
+          'success',
+        );
+        const callModal = await servicesPage.expectModalByTitle(/call history/i);
+        await report.addStep(page, 'Kothon: Call History modal open', 'success');
+        await servicesPage.ensureModalClosed(callModal);
+        await report.addStep(page, 'Kothon: Call History modal closed', 'success');
       }
     }
 

@@ -1,7 +1,11 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { screenshotAfterSettle, waitForPageSettled } from '../utils/page-settle';
+import {
+  screenshotAfterSettle,
+  waitForOverlaysGone,
+  waitForPageSettled,
+} from '../utils/page-settle';
 import { silentScreenshot } from '../utils/screenshot';
 
 export class ServicesPage {
@@ -58,7 +62,38 @@ export class ServicesPage {
     ]);
 
     await tab.click();
-    await waitForPageSettled(this.page);
+    await this.waitForCategoryTabReady(categoryName);
+  }
+
+  /**
+   * After a service-category tab click: wait for the cube loader to finish and
+   * for table / empty-state content so report screenshots are not mid-load.
+   */
+  async waitForCategoryTabReady(categoryName: string): Promise<void> {
+    const loader = this.page.locator('.custom-image-loader, [class*="page-loader"]').first();
+    // Loader often appears slightly after the click — wait for it, then for it to clear.
+    await loader.waitFor({ state: 'visible', timeout: 2500 }).catch(() => undefined);
+    await loader.waitFor({ state: 'hidden', timeout: 20000 }).catch(() => undefined);
+    await waitForOverlaysGone(this.page, 15000);
+
+    const pane = this.servicesDashboardSection()
+      .locator('.tab-pane.active, [role="tabpanel"]:not([hidden])')
+      .first();
+    const table = pane.locator('table, .table').first();
+    const emptyState = this.page
+      .getByText(new RegExp(`no\\s+.*${escapeRegex(categoryName)}.*found|no\\s+.+\\s+service[s]?\\s+found`, 'i'))
+      .first();
+    const summaryBtn = pane.getByRole('button', { name: /download summary excel/i }).first();
+
+    await Promise.race([
+      table.waitFor({ state: 'visible', timeout: 15000 }),
+      emptyState.waitFor({ state: 'visible', timeout: 15000 }),
+      summaryBtn.waitFor({ state: 'visible', timeout: 15000 }),
+    ]).catch(() => undefined);
+
+    // Confirm loader stayed gone (late overlays).
+    await loader.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
+    await waitForPageSettled(this.page, { settleMs: 500, timeoutMs: 10000 });
   }
 
   async expectCategoryActivated(categoryName: string): Promise<void> {
@@ -72,11 +107,12 @@ export class ServicesPage {
       ].join(', '),
     );
 
-    if (await activatedMarker.first().isVisible().catch(() => false)) {
-      return;
+    if (!(await activatedMarker.first().isVisible().catch(() => false))) {
+      await expect(this.page.locator('body')).toContainText(label, { timeout: 10000 });
     }
 
-    await expect(this.page.locator('body')).toContainText(label, { timeout: 10000 });
+    // Ensure content finished loading before any screenshot of this tab.
+    await this.waitForCategoryTabReady(categoryName);
   }
 
   /** Services dashboard card (MiME Internet tab content). */
@@ -252,21 +288,31 @@ export class ServicesPage {
       .first();
   }
 
-  /** Click the "Bulk Onboard" button inside the active Kothon tab. */
-  async clickKothonBulkOnboard(): Promise<void> {
+  /** Click a named button inside the active Kothon tab (with page-level fallbacks). */
+  private async clickKothonActionButton(namePattern: RegExp): Promise<void> {
     const pane = this.kothonActivePane();
-    let btn = pane.getByRole('button', { name: /^bulk onboard$/i });
+    let btn = pane.getByRole('button', { name: namePattern });
     if (!(await btn.first().isVisible().catch(() => false))) {
-      btn = this.servicesDashboardSection().getByRole('button', { name: /^bulk onboard$/i });
+      btn = this.servicesDashboardSection().getByRole('button', { name: namePattern });
     }
     if (!(await btn.first().isVisible().catch(() => false))) {
-      btn = this.page.getByRole('button', { name: /^bulk onboard$/i });
+      btn = this.page.getByRole('button', { name: namePattern });
     }
     const target = btn.first();
     await expect(target).toBeVisible({ timeout: 20000 });
     await target.scrollIntoViewIfNeeded();
     await target.click();
     await waitForPageSettled(this.page, { settleMs: 350 });
+  }
+
+  /** Click the "Bulk Onboard" button inside the active Kothon tab. */
+  async clickKothonBulkOnboard(): Promise<void> {
+    await this.clickKothonActionButton(/^bulk onboard$/i);
+  }
+
+  /** Click the "Bulk Recharge Upload" button inside the active Kothon tab. */
+  async clickKothonBulkRechargeUpload(): Promise<void> {
+    await this.clickKothonActionButton(/^bulk recharge upload$/i);
   }
 
   /** Bulk Onboard modal — accessible name is "Bulk Onboarding". */
@@ -285,20 +331,25 @@ export class ServicesPage {
   }
 
   /**
-   * Click "Download Sample" inside the Bulk Onboard modal and persist the file
-   * to `saveDir`. The "Download Sample" element is an anchor (link) with an
-   * `href` to the sample file. Playwright captures the download via its API
-   * rather than the OS-native save dialog. Returns the final saved file path.
+   * Click a download link/button inside a modal and persist the file to `saveDir`.
+   * Playwright captures the download via its API (not the OS save dialog).
    */
-  async clickDownloadSampleAndSave(modal: Locator, saveDir: string): Promise<string> {
-    let trigger = modal.getByRole('link', { name: /download sample/i });
+  private async clickModalDownloadAndSave(
+    modal: Locator,
+    linkNamePattern: RegExp,
+    textFallbacks: string[],
+    defaultFileName: string,
+    saveDir: string,
+  ): Promise<string> {
+    let trigger = modal.getByRole('link', { name: linkNamePattern });
     if (!(await trigger.first().isVisible().catch(() => false))) {
-      trigger = modal.getByRole('button', { name: /download sample/i });
+      trigger = modal.getByRole('button', { name: linkNamePattern });
     }
     if (!(await trigger.first().isVisible().catch(() => false))) {
-      trigger = modal.locator(
-        'a:has-text("Download Sample"), button:has-text("Download Sample")',
-      );
+      const textSelector = textFallbacks
+        .map((t) => `a:has-text("${t}"), button:has-text("${t}")`)
+        .join(', ');
+      trigger = modal.locator(textSelector);
     }
     const target = trigger.first();
     await expect(target).toBeVisible({ timeout: 15000 });
@@ -308,12 +359,134 @@ export class ServicesPage {
     await target.click();
     const download = await downloadPromise;
 
-    const suggested = download.suggestedFilename() || `BulkOnboarding_Sample-${Date.now()}.xlsx`;
+    const suggested = download.suggestedFilename() || defaultFileName;
     fs.mkdirSync(saveDir, { recursive: true });
     const targetPath = path.join(saveDir, suggested);
     await download.saveAs(targetPath);
     await this.page.waitForTimeout(350);
     return targetPath;
+  }
+
+  /**
+   * Click "Download Sample" inside the Bulk Onboard modal and persist the file
+   * to `saveDir`. Returns the final saved file path.
+   */
+  async clickDownloadSampleAndSave(modal: Locator, saveDir: string): Promise<string> {
+    return this.clickModalDownloadAndSave(
+      modal,
+      /download sample/i,
+      ['Download Sample'],
+      `BulkOnboarding_Sample-${Date.now()}.xlsx`,
+      saveDir,
+    );
+  }
+
+  /**
+   * Click "Download Demo File" inside the Bulk Recharge Upload modal and persist
+   * the file to `saveDir`. Returns the final saved file path.
+   */
+  async clickDownloadDemoFileAndSave(modal: Locator, saveDir: string): Promise<string> {
+    return this.clickModalDownloadAndSave(
+      modal,
+      /download demo file/i,
+      ['Download Demo File', 'Download Demo', 'Download Sample'],
+      `BulkRecharge_Demo-${Date.now()}.xlsx`,
+      saveDir,
+    );
+  }
+
+  /**
+   * Bulk Recharge Upload modal — accessible name is "Bulk Selection"
+   * (opened by the purple "Bulk Recharge Upload" button on the Kothon tab).
+   */
+  bulkRechargeModal(): Locator {
+    return this.page
+      .getByRole('dialog', { name: /bulk selection/i })
+      .filter({ visible: true })
+      .last();
+  }
+
+  async expectBulkRechargeModalVisible(): Promise<Locator> {
+    let modal = this.bulkRechargeModal();
+    if (!(await modal.isVisible().catch(() => false))) {
+      // Fallback: any visible dialog that exposes "Download Demo File".
+      modal = this.page
+        .getByRole('dialog')
+        .filter({ has: this.page.getByRole('button', { name: /download demo file/i }) })
+        .filter({ visible: true })
+        .last();
+      if (!(await modal.isVisible().catch(() => false))) {
+        modal = this.page
+          .getByRole('dialog')
+          .filter({ hasText: /download demo file/i })
+          .filter({ visible: true })
+          .last();
+      }
+    }
+    await expect(modal).toBeVisible({ timeout: 20000 });
+    await waitForPageSettled(this.page, { settleMs: 300 });
+    return modal;
+  }
+
+  /** Matched mobile-number rows inside the Bulk Selection modal table. */
+  bulkRechargeMatchedRows(modal: Locator): Locator {
+    return modal.locator('table tbody tr').filter({
+      has: this.page.getByRole('button', { name: /^delete$/i }),
+    });
+  }
+
+  async expectBulkRechargeMatchedRowCount(modal: Locator, count: number): Promise<void> {
+    await expect(this.bulkRechargeMatchedRows(modal)).toHaveCount(count, { timeout: 15000 });
+  }
+
+  /** Wait until Bootstrap-Vue / alert toasts are gone so the next step gets a fresh toast. */
+  async waitForToastsGone(timeoutMs = 8000): Promise<void> {
+    const toast = this.page.locator(
+      '#b-toaster-top-right .toast, .alert-success[role="alert"], .alert-danger[role="alert"]',
+    );
+    await toast.first().waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => undefined);
+    // If multiple remain, give them a short extra settle.
+    await this.page.waitForTimeout(200);
+  }
+
+  /** Footer Cancel — closes the Bulk Selection modal after a match. */
+  async clickBulkRechargeModalCancel(modal: Locator): Promise<void> {
+    const cancel = modal.getByRole('button', { name: /^cancel$/i }).first();
+    await expect(cancel).toBeVisible({ timeout: 10000 });
+    await cancel.scrollIntoViewIfNeeded();
+    await cancel.click({ timeout: 15000 });
+    await expect(modal).toBeHidden({ timeout: 15000 });
+    await this.waitForToastsGone();
+    await waitForPageSettled(this.page, { settleMs: 300 });
+  }
+
+  /** Delete the first matched row in the Bulk Selection table. */
+  async deleteFirstBulkRechargeMatchedRow(modal: Locator): Promise<void> {
+    const rows = this.bulkRechargeMatchedRows(modal);
+    await expect(rows.first()).toBeVisible({ timeout: 10000 });
+    const firstDelete = rows.first().getByRole('button', { name: /^delete$/i }).first();
+    await firstDelete.scrollIntoViewIfNeeded();
+    await firstDelete.click({ timeout: 15000 });
+    await waitForPageSettled(this.page, { settleMs: 350 });
+  }
+
+  /**
+   * Footer orange "Bulk Recharge" inside the Bulk Selection modal
+   * (not the page-level Bulk Recharge button).
+   */
+  async clickBulkRechargeModalSubmit(modal: Locator): Promise<Buffer | undefined> {
+    await this.waitForToastsGone(5000);
+    const submit = modal.getByRole('button', { name: /^bulk recharge$/i }).first();
+    await expect(submit).toBeEnabled({ timeout: 15000 });
+    await submit.scrollIntoViewIfNeeded();
+    await submit.click({ timeout: 15000 });
+    await waitForPageSettled(this.page, { settleMs: 350 });
+    return silentScreenshot(this.page);
+  }
+
+  /** Wait for success/error toast after clicking modal Bulk Recharge. */
+  async waitForBulkRechargeSubmitFeedback(modal: Locator): Promise<BulkOnboardUploadFeedback> {
+    return this.waitForBulkOnboardUploadFeedback(modal);
   }
 
   /**
@@ -476,6 +649,233 @@ export class ServicesPage {
     }
 
     return null;
+  }
+
+  // ── Kothon row Dropdown actions ───────────────────────────────────────────
+
+  /** First data row in the Kothon list (has an Action Dropdown). */
+  firstKothonServiceRow(): Locator {
+    const section = this.servicesDashboardSection();
+    return section
+      .locator('table tbody tr, .table tbody tr, table tr')
+      .filter({
+        has: section.locator(
+          'button:has-text("Dropdown"), a:has-text("Dropdown"), .btn:has-text("Dropdown"), [aria-haspopup="true"]',
+        ),
+      })
+      .first();
+  }
+
+  private kothonRowDropdownToggle(row?: Locator): Locator {
+    const scope = row ?? this.servicesDashboardSection();
+    return scope
+      .locator(
+        'button:has-text("Dropdown"), a:has-text("Dropdown"), .dropdown-toggle:has-text("Dropdown"), button.dropdown-toggle, a.dropdown-toggle',
+      )
+      .filter({ visible: true })
+      .first();
+  }
+
+  /**
+   * Opened Kothon row-action menu. Prefer the menu that contains "Recharge"
+   * so we don't pick up the unrelated "Per Page" dropdown.
+   */
+  kothonRowDropdownMenu(): Locator {
+    return this.page
+      .locator('ul.dropdown-menu.show, div.dropdown-menu.show, .dropdown-menu.show')
+      .filter({ hasText: /recharge/i })
+      .last();
+  }
+
+  async openKothonRowDropdown(row?: Locator): Promise<Buffer | undefined> {
+    await waitForOverlaysGone(this.page, 10000);
+    const tableReady = this.servicesDashboardSection().locator('table, .table').first();
+    await tableReady.waitFor({ state: 'visible', timeout: 15000 }).catch(() => undefined);
+
+    const toggle = this.kothonRowDropdownToggle(row);
+    await expect(toggle).toBeVisible({ timeout: 20000 });
+    await toggle.scrollIntoViewIfNeeded();
+
+    // Re-open if the menu is already closed / collapsed.
+    if (!(await this.kothonRowDropdownMenu().isVisible().catch(() => false))) {
+      await toggle.click({ timeout: 15000 });
+    }
+    await expect(this.kothonRowDropdownMenu()).toBeVisible({ timeout: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 300 });
+    return silentScreenshot(this.page);
+  }
+
+  /** Normalize option name from string or /^Label$/i regex to a plain label. */
+  private optionLabelText(optionName: string | RegExp): string {
+    if (typeof optionName === 'string') return optionName.trim();
+    return optionName.source
+      .replace(/^\^/, '')
+      .replace(/\$$/, '')
+      .replace(/\\/g, '')
+      .trim();
+  }
+
+  /**
+   * Click a Kothon row-dropdown option. Menu items are `<a class="dropdown-item">`
+   * with leading/trailing spaces around the label (and an SVG icon).
+   */
+  async clickKothonRowDropdownOption(optionName: string | RegExp): Promise<void> {
+    const label = this.optionLabelText(optionName);
+    if (!(await this.kothonRowDropdownMenu().isVisible().catch(() => false))) {
+      await this.openKothonRowDropdown();
+    }
+
+    const item = this.page
+      .locator('.dropdown-menu.show')
+      .getByText(label, { exact: true })
+      .first();
+    await expect(item).toBeVisible({ timeout: 10000 });
+    await item.click({ timeout: 15000 });
+    await waitForPageSettled(this.page, { settleMs: 400 });
+  }
+
+  /** Open the row dropdown, screenshot, then click an option immediately. */
+  async openKothonRowDropdownAndClick(
+    optionName: string | RegExp,
+  ): Promise<Buffer | undefined> {
+    const shot = await this.openKothonRowDropdown();
+    await this.clickKothonRowDropdownOption(optionName);
+    return shot;
+  }
+
+  /** Named modal (Transfer Balance, Set Limit, history dialogs, etc.). */
+  modalByTitle(titlePattern: RegExp): Locator {
+    return this.page.getByRole('dialog', { name: titlePattern }).filter({ visible: true }).last();
+  }
+
+  async expectModalByTitle(titlePattern: RegExp): Promise<Locator> {
+    let modal = this.modalByTitle(titlePattern);
+    if (!(await modal.isVisible().catch(() => false))) {
+      modal = this.page
+        .getByRole('dialog')
+        .filter({ visible: true })
+        .filter({ hasText: titlePattern })
+        .last();
+    }
+    await expect(modal).toBeVisible({ timeout: 20000 });
+    await waitForOverlaysGone(this.page, 10000);
+    await waitForPageSettled(this.page, { settleMs: 400 });
+    return modal;
+  }
+
+  async clickModalCancel(modal: Locator): Promise<void> {
+    const cancel = modal.getByRole('button', { name: /^cancel$/i }).first();
+    if (await cancel.isVisible().catch(() => false)) {
+      await cancel.click({ timeout: 15000 });
+    } else {
+      await this.closeModalWithHeaderCross(modal);
+      return;
+    }
+    await expect(modal).toBeHidden({ timeout: 15000 });
+    await waitForPageSettled(this.page, { settleMs: 300 });
+  }
+
+  async ensureModalClosed(modal: Locator): Promise<void> {
+    if (!(await modal.isVisible().catch(() => false))) return;
+    await this.clickModalCancel(modal).catch(() => this.closeModalWithHeaderCross(modal));
+    await expect(modal).toBeHidden({ timeout: 15000 }).catch(() => undefined);
+  }
+
+  private amountInputInModal(modal: Locator): Locator {
+    return modal
+      .getByLabel(/amount/i)
+      .or(modal.getByPlaceholder(/amount/i))
+      .or(modal.locator('input[name*="amount" i], input[id*="amount" i], input[type="number"]'))
+      .first();
+  }
+
+  async fillModalAmount(modal: Locator, amount: string): Promise<void> {
+    const input = this.amountInputInModal(modal);
+    await expect(input).toBeVisible({ timeout: 10000 });
+    await input.click({ timeout: 10000 });
+    await input.fill('');
+    await input.fill(amount);
+    await waitForPageSettled(this.page, { settleMs: 200 });
+  }
+
+  async clickModalSubmit(modal: Locator): Promise<void> {
+    const submit = modal.getByRole('button', { name: /^submit$/i }).first();
+    await expect(submit).toBeVisible({ timeout: 10000 });
+    await submit.click({ timeout: 15000 });
+    await waitForPageSettled(this.page, { settleMs: 300 });
+  }
+
+  /**
+   * Invalid amount feedback: prefers the under-field message (Transfer Balance),
+   * otherwise the Bootstrap-Vue toast (Set Limit uses toast: "Limit must be a positive integer").
+   * Modal is expected to stay open either way.
+   */
+  async expectAmountValidationVisible(modal: Locator): Promise<string> {
+    await this.expectModalStillOpen(modal);
+
+    const underField = modal.locator(
+      '.invalid-feedback:not(:empty), .text-danger:not(:empty), small.text-danger:not(:empty)',
+    );
+    // Prefer non-empty under-field text when present and actually painted.
+    const fieldCount = await underField.count().catch(() => 0);
+    for (let i = 0; i < fieldCount; i++) {
+      const loc = underField.nth(i);
+      const text = ((await loc.innerText().catch(() => '')) || '').trim();
+      const box = await loc.boundingBox().catch(() => null);
+      if (text && box && box.height > 0) return text;
+    }
+
+    // Set Limit (and similar): validation arrives as a toast while modal stays open.
+    try {
+      await this.page.waitForSelector(
+        '#b-toaster-top-right .toast, .alert-danger[role="alert"]',
+        { state: 'visible', timeout: 5000 },
+      );
+    } catch {
+      // Fall through — still try to read whatever is there.
+    }
+    const toast = await this.readBulkOnboardUploadFeedback(modal);
+    if (toast?.message) return toast.message.trim();
+
+    throw new Error('Expected under-field or toast validation after invalid amount submit.');
+  }
+
+  async expectModalStillOpen(modal: Locator): Promise<void> {
+    await expect(modal).toBeVisible({ timeout: 5000 });
+  }
+
+  /**
+   * Transfer Balance / Set Limit amount flow:
+   * try -1 (validation), 0 (validation), then 10 (submit → toast).
+   */
+  async runAmountValidationThenSubmit(
+    modal: Locator,
+  ): Promise<{ validationMinus1: string; validationZero: string; submit: BulkOnboardUploadFeedback }> {
+    await this.fillModalAmount(modal, '-1');
+    await this.clickModalSubmit(modal);
+    await this.expectModalStillOpen(modal);
+    const validationMinus1 = await this.expectAmountValidationVisible(modal);
+
+    await this.fillModalAmount(modal, '0');
+    await this.clickModalSubmit(modal);
+    await this.expectModalStillOpen(modal);
+    const validationZero = await this.expectAmountValidationVisible(modal);
+
+    await this.waitForToastsGone(3000);
+    await this.fillModalAmount(modal, '10');
+    await this.clickModalSubmit(modal);
+    const submit = await this.waitForBulkOnboardUploadFeedback(modal);
+    return { validationMinus1, validationZero, submit };
+  }
+
+  /** Open a view-only modal from the row dropdown and wait until content is ready. */
+  async openKothonDropdownViewModal(
+    optionName: string,
+    titlePattern: RegExp,
+  ): Promise<Locator> {
+    await this.openKothonRowDropdown();
+    await this.clickKothonRowDropdownOption(optionName);
+    return this.expectModalByTitle(titlePattern);
   }
 }
 
