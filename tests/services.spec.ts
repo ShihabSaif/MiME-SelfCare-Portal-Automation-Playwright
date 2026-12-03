@@ -29,6 +29,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
   }
 
   try {
+    report.setSubsection('Overview');
     await page.goto(process.env.MYPORTAL_URL || 'https://mctest-myportal.mimebd.com/', {
       waitUntil: 'domcontentloaded',
     });
@@ -46,6 +47,7 @@ test('navigate to Services section from dashboard', async ({ page }) => {
     await report.addStep(page, 'Services section visible', 'success');
 
     if (!kothonOnly && !mimeTalkOnly) {
+      report.setSubsection('MiME Internet');
       await servicesPage.openMimeInternetTab();
       await report.addStep(page, 'MiME Internet tab active', 'success');
 
@@ -87,12 +89,17 @@ test('navigate to Services section from dashboard', async ({ page }) => {
       await report.addStep(page, 'Graph bandwidth modal closed', 'success');
     }
 
-    const serviceTabs = mimeTalkOnly
-      ? ['MiME Talk']
-      : kothonOnly
-        ? ['Kothon']
-        : ['MiME Bundle', 'MiME TV', 'Kothon', 'MiME Talk'];
+    // Both focus flags → Kothon + MiME Talk only (skip Internet / Bundle / TV).
+    const serviceTabs =
+      kothonOnly && mimeTalkOnly
+        ? ['Kothon', 'MiME Talk']
+        : mimeTalkOnly
+          ? ['MiME Talk']
+          : kothonOnly
+            ? ['Kothon']
+            : ['MiME Bundle', 'MiME TV', 'Kothon', 'MiME Talk'];
     for (const serviceTab of serviceTabs) {
+      report.setSubsection(serviceTab);
       await servicesPage.openCategory(serviceTab);
       await servicesPage.expectCategoryActivated(serviceTab);
       await report.addStep(page, `${serviceTab} tab clicked and verified`, 'success');
@@ -314,6 +321,136 @@ test('navigate to Services section from dashboard', async ({ page }) => {
               );
               overall = 'failed';
             }
+          }
+        }
+
+        // ── Page Bulk Recharge (select row → Bulk Recharge) ────────────────
+        try {
+          await servicesPage.waitForToastsGone(1500);
+          const rowSelectShot = await servicesPage.selectFirstServiceListRow();
+          await report.addStepWithBuffer(
+            rowSelectShot ?? null,
+            page,
+            'Kothon: first list row selected for Bulk Recharge',
+            'success',
+          );
+
+          await servicesPage.clickPageBulkRecharge();
+          const pageBulkUi = await servicesPage.waitForPageBulkRechargeUi();
+
+          if (pageBulkUi.kind === 'modal' && pageBulkUi.modal) {
+            await report.addStep(page, 'Kothon: page Bulk Recharge confirm modal open', 'success');
+            await servicesPage.clickMimeTalkConfirmRecharge(pageBulkUi.modal);
+            const pageBulkFeedback = await servicesPage.waitForBulkOnboardUploadFeedback(
+              pageBulkUi.modal,
+              { settleAfterMs: 500 },
+            );
+            await report.addStepWithBuffer(
+              pageBulkFeedback.screenshot ?? null,
+              page,
+              `Kothon: page Bulk Recharge — ${pageBulkFeedback.message || pageBulkFeedback.status}`,
+              pageBulkFeedback.status,
+            );
+            if (pageBulkFeedback.status === 'failed') {
+              logFlowFailure(
+                'Service',
+                new Error(`Kothon page Bulk Recharge: ${pageBulkFeedback.message}`),
+              );
+              overall = 'failed';
+            }
+            await servicesPage.ensureModalClosed(pageBulkUi.modal);
+          } else if (pageBulkUi.kind === 'toast' && pageBulkUi.feedback) {
+            await report.addStepWithBuffer(
+              pageBulkUi.feedback.screenshot ?? null,
+              page,
+              `Kothon: page Bulk Recharge — ${pageBulkUi.feedback.message || pageBulkUi.feedback.status}`,
+              pageBulkUi.feedback.status,
+            );
+            if (pageBulkUi.feedback.status === 'failed') {
+              logFlowFailure(
+                'Service',
+                new Error(`Kothon page Bulk Recharge: ${pageBulkUi.feedback.message}`),
+              );
+              overall = 'failed';
+            }
+          } else {
+            const noneShot = await silentScreenshot(page);
+            await report.addStepWithBuffer(
+              noneShot ?? null,
+              page,
+              'Kothon: page Bulk Recharge — no modal or toast',
+              'failed',
+            );
+            logFlowFailure('Service', new Error('Kothon page Bulk Recharge: no UI feedback'));
+            overall = 'failed';
+          }
+        } catch (error) {
+          const failShot = await silentScreenshot(page);
+          await report.addStepWithBuffer(
+            failShot ?? null,
+            page,
+            `Kothon: page Bulk Recharge exception — ${(error as Error).message}`,
+            'failed',
+          );
+          logFlowFailure('Service', error);
+          overall = 'failed';
+          await page.keyboard.press('Escape').catch(() => undefined);
+          const leftover = page.getByRole('dialog').filter({ visible: true }).last();
+          if (await leftover.isVisible().catch(() => false)) {
+            await servicesPage.ensureModalClosed(leftover).catch(() => undefined);
+          }
+        }
+
+        // ── Download Summary Excel ─────────────────────────────────────────
+        try {
+          await servicesPage.waitForToastsGone(1500);
+          // Ensure a row remains selected so the modal shows selected line count.
+          await servicesPage.selectFirstServiceListRow().catch(() => undefined);
+          await servicesPage.clickDownloadSummaryExcel();
+          const summaryModal = await servicesPage.expectDownloadSummaryModalVisible();
+          await report.addStep(page, 'Kothon: Download Summary modal open', 'success');
+
+          const summaryDir = path.join('test-results', 'downloads', 'kothon-summary');
+          const summaryResult = await servicesPage.downloadSummaryExcelAndSave(
+            summaryModal,
+            summaryDir,
+          );
+          await report.addStepWithBuffer(
+            summaryResult.feedback.screenshot ?? null,
+            page,
+            `Kothon: Download Summary Excel — ${
+              summaryResult.filePath
+                ? path.basename(summaryResult.filePath)
+                : summaryResult.feedback.message || summaryResult.feedback.status
+            }`,
+            summaryResult.feedback.status === 'failed' ? 'failed' : 'success',
+          );
+          if (summaryResult.feedback.status === 'failed') {
+            logFlowFailure(
+              'Service',
+              new Error(`Kothon Download Summary: ${summaryResult.feedback.message}`),
+            );
+            overall = 'failed';
+          }
+          if (await summaryModal.isVisible().catch(() => false)) {
+            await servicesPage.ensureModalClosed(summaryModal).catch(() => undefined);
+          }
+        } catch (error) {
+          const failShot = await silentScreenshot(page);
+          await report.addStepWithBuffer(
+            failShot ?? null,
+            page,
+            `Kothon: Download Summary Excel exception — ${(error as Error).message}`,
+            'failed',
+          );
+          logFlowFailure('Service', error);
+          overall = 'failed';
+          await page.keyboard.press('Escape').catch(() => undefined);
+          const leftover = page.locator('#downloadSummaryModal').or(
+            page.getByRole('dialog').filter({ visible: true }).last(),
+          );
+          if (await leftover.first().isVisible().catch(() => false)) {
+            await servicesPage.ensureModalClosed(leftover.first()).catch(() => undefined);
           }
         }
 
@@ -637,6 +774,162 @@ test('navigate to Services section from dashboard', async ({ page }) => {
         if (await talkRechargeModal.isVisible().catch(() => false)) {
           await servicesPage.ensureModalClosed(talkRechargeModal);
           await report.addStep(page, 'MiME Talk: Bulk Recharge Upload modal closed', 'success');
+        }
+
+        // 2b) Page Bulk Recharge (select row → Bulk Recharge → confirm)
+        try {
+          await servicesPage.waitForToastsGone(1500);
+          const talkRowShot = await servicesPage.selectFirstServiceListRow();
+          await report.addStepWithBuffer(
+            talkRowShot ?? null,
+            page,
+            'MiME Talk: first list row selected for Bulk Recharge',
+            'success',
+          );
+
+          await servicesPage.clickPageBulkRecharge();
+          const talkBulkUi = await servicesPage.waitForPageBulkRechargeUi();
+
+          if (talkBulkUi.kind === 'modal' && talkBulkUi.modal) {
+            await report.addStep(page, 'MiME Talk: page Bulk Recharge confirm modal open', 'success');
+
+            let amountShot = await servicesPage.selectMimeTalkRechargeAmount(
+              talkBulkUi.modal,
+              'Limit',
+            );
+            await report.addStepWithBuffer(
+              amountShot ?? null,
+              page,
+              'MiME Talk: page Bulk Recharge amount — Limit',
+              'success',
+            );
+            amountShot = await servicesPage.selectMimeTalkRechargeAmount(
+              talkBulkUi.modal,
+              'Consumed Amount',
+            );
+            await report.addStepWithBuffer(
+              amountShot ?? null,
+              page,
+              'MiME Talk: page Bulk Recharge amount — Consumed Amount',
+              'success',
+            );
+
+            await servicesPage.clickMimeTalkConfirmRecharge(talkBulkUi.modal);
+            const talkPageBulkFeedback = await servicesPage.waitForBulkOnboardUploadFeedback(
+              talkBulkUi.modal,
+              { settleAfterMs: 600 },
+            );
+            await report.addStepWithBuffer(
+              talkPageBulkFeedback.screenshot ?? null,
+              page,
+              `MiME Talk: page Bulk Recharge — ${
+                talkPageBulkFeedback.message || talkPageBulkFeedback.status
+              }`,
+              talkPageBulkFeedback.status,
+            );
+            if (talkPageBulkFeedback.status === 'failed') {
+              logFlowFailure(
+                'Service',
+                new Error(`MiME Talk page Bulk Recharge: ${talkPageBulkFeedback.message}`),
+              );
+              overall = 'failed';
+            }
+            await servicesPage.ensureModalClosed(talkBulkUi.modal);
+            await report.addStep(page, 'MiME Talk: page Bulk Recharge modal closed', 'success');
+          } else if (talkBulkUi.kind === 'toast' && talkBulkUi.feedback) {
+            await report.addStepWithBuffer(
+              talkBulkUi.feedback.screenshot ?? null,
+              page,
+              `MiME Talk: page Bulk Recharge — ${
+                talkBulkUi.feedback.message || talkBulkUi.feedback.status
+              }`,
+              talkBulkUi.feedback.status,
+            );
+            if (talkBulkUi.feedback.status === 'failed') {
+              logFlowFailure(
+                'Service',
+                new Error(`MiME Talk page Bulk Recharge: ${talkBulkUi.feedback.message}`),
+              );
+              overall = 'failed';
+            }
+          } else {
+            const noneShot = await silentScreenshot(page);
+            await report.addStepWithBuffer(
+              noneShot ?? null,
+              page,
+              'MiME Talk: page Bulk Recharge — no modal or toast',
+              'failed',
+            );
+            logFlowFailure('Service', new Error('MiME Talk page Bulk Recharge: no UI feedback'));
+            overall = 'failed';
+          }
+        } catch (error) {
+          const failShot = await silentScreenshot(page);
+          await report.addStepWithBuffer(
+            failShot ?? null,
+            page,
+            `MiME Talk: page Bulk Recharge exception — ${(error as Error).message}`,
+            'failed',
+          );
+          logFlowFailure('Service', error);
+          overall = 'failed';
+          await page.keyboard.press('Escape').catch(() => undefined);
+          const leftover = page.getByRole('dialog').filter({ visible: true }).last();
+          if (await leftover.isVisible().catch(() => false)) {
+            await servicesPage.ensureModalClosed(leftover).catch(() => undefined);
+          }
+        }
+
+        // 2c) Download Summary Excel
+        try {
+          await servicesPage.waitForToastsGone(1500);
+          await servicesPage.selectFirstServiceListRow().catch(() => undefined);
+          await servicesPage.clickDownloadSummaryExcel();
+          const talkSummaryModal = await servicesPage.expectDownloadSummaryModalVisible();
+          await report.addStep(page, 'MiME Talk: Download Summary modal open', 'success');
+
+          const talkSummaryDir = path.join('test-results', 'downloads', 'mime-talk-summary');
+          const talkSummaryResult = await servicesPage.downloadSummaryExcelAndSave(
+            talkSummaryModal,
+            talkSummaryDir,
+          );
+          await report.addStepWithBuffer(
+            talkSummaryResult.feedback.screenshot ?? null,
+            page,
+            `MiME Talk: Download Summary Excel — ${
+              talkSummaryResult.filePath
+                ? path.basename(talkSummaryResult.filePath)
+                : talkSummaryResult.feedback.message || talkSummaryResult.feedback.status
+            }`,
+            talkSummaryResult.feedback.status === 'failed' ? 'failed' : 'success',
+          );
+          if (talkSummaryResult.feedback.status === 'failed') {
+            logFlowFailure(
+              'Service',
+              new Error(`MiME Talk Download Summary: ${talkSummaryResult.feedback.message}`),
+            );
+            overall = 'failed';
+          }
+          if (await talkSummaryModal.isVisible().catch(() => false)) {
+            await servicesPage.ensureModalClosed(talkSummaryModal).catch(() => undefined);
+          }
+        } catch (error) {
+          const failShot = await silentScreenshot(page);
+          await report.addStepWithBuffer(
+            failShot ?? null,
+            page,
+            `MiME Talk: Download Summary Excel exception — ${(error as Error).message}`,
+            'failed',
+          );
+          logFlowFailure('Service', error);
+          overall = 'failed';
+          await page.keyboard.press('Escape').catch(() => undefined);
+          const leftover = page.locator('#downloadSummaryModal').or(
+            page.getByRole('dialog').filter({ visible: true }).last(),
+          );
+          if (await leftover.first().isVisible().catch(() => false)) {
+            await servicesPage.ensureModalClosed(leftover.first()).catch(() => undefined);
+          }
         }
 
         // 3) Bulk Set Limit Upload

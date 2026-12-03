@@ -292,9 +292,7 @@ export class ServicesPage {
 
   /** Active Kothon tab content pane (contains the Bulk Onboard button). */
   private kothonActivePane(): Locator {
-    return this.servicesDashboardSection()
-      .locator('.tab-pane.active, [role="tabpanel"]:not([hidden])')
-      .first();
+    return this.servicesDashboardSection().locator('.tab-pane.active').first();
   }
 
   /** Click a named button inside the active Kothon tab (with page-level fallbacks). */
@@ -322,6 +320,166 @@ export class ServicesPage {
   /** Click the "Bulk Recharge Upload" button inside the active Kothon tab. */
   async clickKothonBulkRechargeUpload(): Promise<void> {
     await this.clickKothonActionButton(/^bulk recharge upload$/i);
+  }
+
+  /** Active category pane (Kothon / MiME Talk / …) inside the Services dashboard. */
+  private activeServicePane(): Locator {
+    // Only `.tab-pane.active` — avoid `[role=tabpanel]:not([hidden])` which can
+    // match an earlier empty panel via locator().first() document order.
+    return this.servicesDashboardSection().locator('.tab-pane.active').first();
+  }
+
+  /** First list row with a checkbox in the active service pane (visible only). */
+  firstSelectableServiceRow(): Locator {
+    const pane = this.activeServicePane();
+    return pane
+      .locator('table tbody tr, .table tbody tr')
+      .filter({ has: this.page.locator('input[type="checkbox"]') })
+      .filter({ visible: true })
+      .first();
+  }
+
+  /** Check the first selectable list row (required before page-level Bulk Recharge). */
+  async selectFirstServiceListRow(): Promise<Buffer | undefined> {
+    await waitForOverlaysGone(this.page, 5000);
+    const pane = this.activeServicePane();
+    await pane.waitFor({ state: 'visible', timeout: 10000 }).catch(() => undefined);
+    await pane
+      .locator('table tbody tr input[type="checkbox"], .table tbody tr input[type="checkbox"]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 15000 })
+      .catch(() => undefined);
+
+    let row = this.firstSelectableServiceRow();
+    if (!(await row.isVisible().catch(() => false))) {
+      // Fallback: any visible checkbox row under the dashboard section that is
+      // inside a displayed pane (offsetParent / visibility handled by Playwright).
+      row = this.servicesDashboardSection()
+        .locator('.tab-pane.active table tbody tr, .tab-pane.active .table tbody tr')
+        .filter({ has: this.page.locator('input[type="checkbox"]') })
+        .first();
+    }
+    await expect(row).toBeVisible({ timeout: 15000 });
+    const checkbox = row.locator('input[type="checkbox"]').first();
+    await checkbox.scrollIntoViewIfNeeded();
+    await checkbox.check({ force: true });
+    await expect(checkbox).toBeChecked({ timeout: 5000 });
+    await waitForPageSettled(this.page, { settleMs: 200 });
+    return silentScreenshot(this.page);
+  }
+
+  /**
+   * Page-level orange "Bulk Recharge" (exact name — not "Bulk Recharge Upload").
+   * Scoped to the active pane so Kothon / MiME Talk do not cross-click.
+   */
+  async clickPageBulkRecharge(): Promise<void> {
+    const pane = this.activeServicePane();
+    const target = pane.getByRole('button', { name: /^bulk recharge$/i }).first();
+    await expect(target).toBeVisible({ timeout: 15000 });
+    await target.scrollIntoViewIfNeeded();
+    await target.click({ timeout: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 300 });
+  }
+
+  /**
+   * After page Bulk Recharge: either a confirm modal (MiME Talk) or a toast only (Kothon).
+   * Returns which UI appeared so the caller can continue appropriately.
+   */
+  async waitForPageBulkRechargeUi(): Promise<{
+    kind: 'modal' | 'toast' | 'none';
+    modal?: Locator;
+    feedback?: BulkOnboardUploadFeedback;
+  }> {
+    const confirmModal = this.page
+      .getByRole('dialog')
+      .filter({ visible: true })
+      .filter({ has: this.page.getByRole('button', { name: /confirm recharge/i }) })
+      .last();
+    const toastSel =
+      '#b-toaster-top-right .toast, #b-toaster-top-right .toast.show, .alert-success[role="alert"], .alert-danger[role="alert"]';
+
+    const appeared = await Promise.race([
+      confirmModal
+        .waitFor({ state: 'visible', timeout: 12000 })
+        .then(() => 'modal' as const)
+        .catch(() => null),
+      this.page
+        .waitForSelector(toastSel, { state: 'visible', timeout: 12000 })
+        .then(() => 'toast' as const)
+        .catch(() => null),
+    ]);
+
+    if (appeared === 'modal' || (await confirmModal.isVisible().catch(() => false))) {
+      await waitForPageSettled(this.page, { settleMs: 250 });
+      return { kind: 'modal', modal: confirmModal };
+    }
+
+    if (appeared === 'toast') {
+      const feedback = await this.waitForBulkOnboardUploadFeedback(this.page.locator('body'), {
+        settleAfterMs: 400,
+      });
+      return { kind: 'toast', feedback };
+    }
+
+    return { kind: 'none' };
+  }
+
+  /** Page-level "Download Summary Excel" in the active service pane. */
+  async clickDownloadSummaryExcel(): Promise<void> {
+    const pane = this.activeServicePane();
+    const target = pane.getByRole('button', { name: /download summary excel/i }).first();
+    await expect(target).toBeVisible({ timeout: 15000 });
+    await target.scrollIntoViewIfNeeded();
+    await target.click({ timeout: 10000 });
+    await waitForPageSettled(this.page, { settleMs: 300 });
+  }
+
+  /** Download Summary modal (`#downloadSummaryModal`) — From/To dates + Download Excel. */
+  downloadSummaryModal(): Locator {
+    return this.page.locator('#downloadSummaryModal').filter({ visible: true }).first();
+  }
+
+  async expectDownloadSummaryModalVisible(): Promise<Locator> {
+    let modal = this.downloadSummaryModal();
+    if (!(await modal.isVisible().catch(() => false))) {
+      modal = this.page
+        .getByRole('dialog')
+        .filter({ visible: true })
+        .filter({ has: this.page.getByRole('button', { name: /download excel/i }) })
+        .last();
+    }
+    await expect(modal).toBeVisible({ timeout: 15000 });
+    await waitForPageSettled(this.page, { settleMs: 250 });
+    return modal;
+  }
+
+  /**
+   * Click "Download Excel" in the Download Summary modal, save the file under `saveDir`,
+   * and return the saved path + toast feedback.
+   */
+  async downloadSummaryExcelAndSave(
+    modal: Locator,
+    saveDir: string,
+  ): Promise<{ filePath?: string; feedback: BulkOnboardUploadFeedback }> {
+    const downloadBtn = modal.getByRole('button', { name: /download excel/i }).first();
+    await expect(downloadBtn).toBeVisible({ timeout: 10000 });
+    await expect(downloadBtn).toBeEnabled({ timeout: 10000 });
+    await this.waitForToastsGone(1500);
+
+    const downloadPromise = this.page.waitForEvent('download', { timeout: 20000 });
+    await downloadBtn.click({ timeout: 10000 });
+
+    let filePath: string | undefined;
+    const download = await downloadPromise.catch(() => null);
+    if (download) {
+      const suggested = download.suggestedFilename() || `summary_${Date.now()}.xlsx`;
+      fs.mkdirSync(saveDir, { recursive: true });
+      filePath = path.join(saveDir, suggested);
+      await download.saveAs(filePath);
+    }
+
+    const feedback = await this.waitForBulkOnboardUploadFeedback(modal, { settleAfterMs: 400 });
+    return { filePath, feedback };
   }
 
   /** Bulk Onboard modal — accessible name is "Bulk Onboarding". */
@@ -942,9 +1100,7 @@ export class ServicesPage {
   // ── MiME Talk tab ─────────────────────────────────────────────────────────
 
   private mimeTalkActivePane(): Locator {
-    return this.servicesDashboardSection()
-      .locator('.tab-pane.active, [role="tabpanel"]:not([hidden])')
-      .first();
+    return this.servicesDashboardSection().locator('.tab-pane.active').first();
   }
 
   private async clickMimeTalkActionButton(namePattern: RegExp): Promise<void> {
